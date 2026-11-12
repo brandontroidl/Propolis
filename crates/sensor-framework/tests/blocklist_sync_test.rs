@@ -634,10 +634,15 @@ fn a_root_run_writes_the_marker_as_the_status_directorys_owner() {
     .unwrap();
     let setpriv = shim.join("setpriv");
     let log = fx.root().join("setpriv.log");
+    // bash, not /bin/sh: the script hands the marker write to the child as an exported bash
+    // function, which travels in an environment variable whose name no POSIX shell accepts. The
+    // real setpriv is a binary and passes its environment through untouched; dash (Debian's and
+    // Ubuntu's /bin/sh) drops such variables, so a /bin/sh stand-in lost the function and the
+    // child failed with "write_marker_files: command not found".
     std::fs::write(
         &setpriv,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"{}\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+            "#!/bin/bash\nprintf '%s\\n' \"$*\" >>\"{}\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
             log.display()
         ),
     )

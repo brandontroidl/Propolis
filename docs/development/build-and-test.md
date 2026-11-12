@@ -36,7 +36,7 @@ way, a cheap failure cannot hide an expensive one.
 |---|---|---|
 | **fmt** | `cargo fmt --all --check` | no |
 | **clippy** | `cargo clippy --workspace --all-targets --locked -- -D warnings` | no |
-| **tests** | `cargo test --workspace --locked -- --test-threads=1` (under `set -o pipefail`) | yes |
+| **tests** | `cargo test --workspace --locked --no-fail-fast -- --test-threads=1` (under `set -o pipefail`) | yes |
 | **release build** | `cargo build --release --workspace --locked` | no |
 | **dependency policy** | `cargo deny check --all-features` against `deny.toml` (see [supply chain](../security/supply-chain.md#dependency-policy-denytoml)) | no |
 | **shellcheck** | `shellcheck -x deploy/*.sh scripts/**/*.sh`, the `koalaman/shellcheck` v0.11.0 image pinned by digest | no |
@@ -52,6 +52,8 @@ Details that are load-bearing:
 - **`--all-targets` on clippy** compiles the test targets, so a test file that no
   longer compiles fails at clippy rather than silently vanishing from the suite
   (`.github/workflows/ci.yml#Clippy (deny warnings)`).
+- **`--no-fail-fast`** runs every test binary even after one fails, so one failing test cannot
+  hide the results of the binaries after it. The job still fails.
 - **`--test-threads=1`** runs the suite serially.
 - **The `sensor-ssh` interop tests run the system `ssh` client**
   (`crates/sensor-ssh/tests/openssh_interop.rs`; OpenSSH 8.4 or later, for `SSH_ASKPASS_REQUIRE`).

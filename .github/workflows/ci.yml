@@ -132,10 +132,14 @@ jobs:
 
       # pipefail is not optional: a shell pipeline reports the LAST command's status, so without it
       # `cargo test | tee` would report tee's success and this step would pass on a red suite.
+      # --no-fail-fast for the reason the jobs are separate: cargo otherwise stops at the first
+      # test binary that fails, so one failing test hides every binary after it. On 2026-11-12 a
+      # single failure in sensor-framework left every later test binary unrun, and whether those
+      # passed was not known. The job still fails if any binary fails.
       - name: Tests (serial, frozen lockfile)
         run: |
           set -o pipefail
-          cargo test --workspace --locked -- --test-threads=1 2>&1 | tee /tmp/test-output.txt
+          cargo test --workspace --locked --no-fail-fast -- --test-threads=1 2>&1 | tee /tmp/test-output.txt
 
       # Publishes how much actually ran. A suite can be green because it passed or because it was
       # barely there - filtered, skipped, or reduced to a handful of binaries - and those look the

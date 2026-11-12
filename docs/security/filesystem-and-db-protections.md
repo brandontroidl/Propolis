@@ -116,6 +116,34 @@ for test databases so fixtures can clean up). `CHECK` constraints enforce
 non-empty `sensor`, a 32-byte `hash`, `confidence` in `[0,1]`, and non-negative
 `weight`, so a direct INSERT bypassing the application cannot inject invalid rows.
 
+**Who the revoke binds.** PostgreSQL applies a revoke to every role except the table's
+owner, who can grant the privilege back, disable the chain trigger, or drop the table. On a
+node with one database role the daemon connects as the role that ran the migrations, so it
+is that owner: the revoke stops a bug or an injected statement and does not stop a daemon
+that has been taken over. With the roles split
+([database roles](../operations/database-roles.md)) an owner role runs the migrations and
+the daemon connects as a runtime role that owns nothing, cannot create objects, and holds
+only `SELECT` and `INSERT` on `event`
+(`crates/propolis/src/db_roles.rs#reconcile_runtime_grants`); it cannot grant itself more,
+touch the trigger, or alter the table
+(`crates/propolis/tests/db_roles.rs#the_runtime_role_appends_to_the_ledger_and_cannot_change_it`).
+The owner's credential is in `/etc/propolis/migrate.env`, which only root's
+`deploy/migrate.sh` reads: no unit loads it, and `deploy/propolis.service` and every sensor
+unit deny the path by mount
+(`crates/sensor-framework/tests/deploy_test.rs#the_daemon_cannot_read_the_schema_owners_credential_and_no_unit_loads_it`).
+The daemon reports at startup which case it is in
+(`crates/propolis/src/db_roles.rs#prepare_schema`), and `propolis-migrate --check` reports it
+on demand. Splitting the roles is an operator step; a node that has not done it runs as
+before.
+
+**Chain heads held off the host.** Neither role split nor hash chain stops root or a
+PostgreSQL superuser, who can rewrite the ledger and recompute every hash. Each backup set
+records the newest event's id and hash, and each backup run first checks the heads earlier
+sets recorded against the live ledger, stopping if one no longer matches
+([backup and restore](../operations/backup-and-restore.md#when-the-ledger-does-not-match-a-backup)).
+A set that has been [pulled off the host](../operations/backup-and-restore.md#off-host-copies)
+keeps a head the host cannot change.
+
 **Hash-chain linkage enforced by trigger**
 (`crates/core-scoring/migrations/0005_chain_enforcement_trigger.sql`): a
 `BEFORE INSERT` trigger (`enforce_chain_linkage`) rejects any row whose

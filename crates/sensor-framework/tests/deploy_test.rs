@@ -1726,6 +1726,7 @@ fn secret_paths_under_etc_propolis() -> HashSet<String> {
         .and_then(|rest| rest.strip_suffix("\";"))
         .expect("crates/watch/src/config.rs has no `pub const WATCH_ENV_PATH: &str = \"...\";`");
     paths.insert(watch_env.to_string());
+    paths.insert(migrate_env_path());
     assert!(
         paths.len() >= 20,
         "only {} secret paths derived from deploy/ and crates/watch: the derivation is broken: \
@@ -1733,6 +1734,51 @@ fn secret_paths_under_etc_propolis() -> HashSet<String> {
         paths.len()
     );
     paths
+}
+
+/// The file holding the schema owner's database URL, as `deploy/migrate.sh` (its only reader)
+/// names it. No unit loads it, so no `EnvironmentFile=` line leads to it.
+fn migrate_env_path() -> String {
+    let script = deploy_file("migrate.sh");
+    let path = script
+        .lines()
+        .find_map(|l| l.strip_prefix("MIGRATE_ENV=\"$ROOT"))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .expect("deploy/migrate.sh has no `MIGRATE_ENV=\"$ROOT/...\"` line");
+    assert!(path.starts_with("/etc/propolis/"), "{path}");
+    path.to_string()
+}
+
+/// The daemon connects as a role that cannot change the ledger; the role that can is named in a
+/// file only root's migration reads. A daemon that could read that file could connect as the
+/// owner, so its unit denies the path by mount, whatever the file's mode. No unit may load it
+/// either: a unit that did would hold the owner's credential in its environment.
+#[test]
+fn the_daemon_cannot_read_the_schema_owners_credential_and_no_unit_loads_it() {
+    let path = migrate_env_path();
+    let daemon = uncommented(&deploy_file("propolis.service"));
+    let denied: Vec<&str> = daemon
+        .lines()
+        .filter_map(|l| l.strip_prefix("InaccessiblePaths="))
+        .flat_map(str::split_whitespace)
+        .collect();
+    assert!(
+        denied.contains(&format!("-{path}").as_str()),
+        "deploy/propolis.service does not deny {path} (with the - prefix): {denied:?}"
+    );
+    for name in service_units() {
+        let text = uncommented(&deploy_file(&name));
+        assert!(
+            !unit_environment_files(&text).contains(&path),
+            "deploy/{name} loads {path}: the owner's credential would be in its environment"
+        );
+    }
+    // Each use of the file's credential goes through the wrapper, which refuses a readable file.
+    let script = deploy_file("migrate.sh");
+    assert!(
+        script.contains("must be 0600"),
+        "migrate.sh no longer checks the file's mode"
+    );
 }
 
 /// The files a unit's `EnvironmentFile=` lines load, without the optional `-` prefix.

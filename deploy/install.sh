@@ -181,6 +181,9 @@ run install -m 0755 "$SCRIPT_DIR/backup.sh" /usr/local/sbin/propolis-backup
 for unit in propolis-backup.service propolis-backup.timer; do
     run install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
 done
+# The owner-role migration (docs/operations/database-roles.md); inert until the operator splits
+# the database roles and writes /etc/propolis/migrate.env.
+run install -m 0755 "$SCRIPT_DIR/migrate.sh" /usr/local/sbin/propolis-migrate
 # Every Propolis unit names this in OnFailure=, so it is installed with them; it needs no enable.
 run install -m 0755 "$SCRIPT_DIR/alert.sh" /usr/local/sbin/propolis-alert
 # The public-feed push runs from the operator's cron as propolis-blocklist out of a root-owned copy

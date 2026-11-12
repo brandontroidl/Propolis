@@ -8,7 +8,10 @@
 # Each run writes one set, <dir>/<UTC time>-<reason>/:
 #   propolis.dump  pg_dump --format=custom, restored with pg_restore as the page above describes
 #   state.tgz      /etc/propolis, /var/spool/propolis and /var/lib/propolis/ssh, the page's archive
-#   SHA256SUMS     the digest of each file as stored
+#   SHA256SUMS     the digest of each file as stored, and one comment line, "# chain-head <event
+#                  id> <hash>" (or "# chain-head empty"): the newest ledger event when the dump
+#                  began. A comment so `sha256sum --check --strict` and an older off-host pull
+#                  both still accept the file.
 # With /etc/propolis/backup-recipients.txt present (age public keys, one per line), both files are
 # encrypted to those recipients (propolis.dump.age, state.tgz.age) and no plaintext copy is kept;
 # the off-host pull only ever serves encrypted sets. Without it the set stays plaintext, root-only.
@@ -30,10 +33,20 @@
 # starves log rotation and trips the disk alert. Old sets of the run's reason are pruned BEFORE the
 # estimate, down to KEEP-1 (at least 1), so retention frees room for the new set instead of after it.
 #
+# The chain heads are what make a rewritten ledger provable. The hash chain shows a ledger is
+# consistent with itself; someone who can rewrite it can recompute it. A head recorded in a set
+# that has left the host cannot be recomputed, so each run first looks up, in the live ledger, the
+# event every set here recorded, and stops, before pruning or writing anything, if one is missing
+# or carries another hash. A restore or a rollback is the legitimate cause; after one, run once
+# with PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET=1, which records that the sets up to now belong to the
+# earlier ledger (backup-status/ledger-reset) and are no longer compared.
+#
 # Usage: propolis-backup [--reason scheduled|pre-upgrade]
 # Environment, all optional:
 #   PROPOLIS_BACKUP_DIR   where sets are written (default /var/backups/propolis)
 #   PROPOLIS_BACKUP_KEEP  scheduled sets to keep, 1-365 (default 7); pre-upgrade sets keep 3
+#   PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET  1 to accept, this once, a ledger that no longer holds
+#                         the chain heads earlier sets recorded (after a restore or a rollback)
 #   PROPOLIS_BACKUP_ROOT  read every other path under this directory instead of / (tests only)
 #   PROPOLIS_BIN          the propolis binary to run pg-exec with (default: propolis on PATH).
 #                         upgrade.sh passes the one it just built: the installed one is still the
@@ -208,8 +221,55 @@ for path in "${STATE_PATHS[@]}"; do
     [ -e "$ROOT/$path" ] && existing+=("$path")
 done
 
-STEP="pruning old sets before writing"
 install -d -m 0750 "$BACKUP_DIR"
+
+# Before the prune below: if the ledger was rewritten, the sets here are the evidence of what it
+# held, and a run that stops must not have deleted one first.
+STEP="checking the ledger against the chain heads earlier sets recorded"
+SET_NAME_RE='^[0-9]{8}T[0-9]{6}Z-(scheduled|pre-upgrade)$'
+# Sets up to and including this one were accepted as an earlier ledger's; names begin with a
+# fixed-width UTC time, so comparing them as strings compares their age.
+reset_through="$(sed -n 's/.*"through":"\([0-9TZ]*-[a-z-]*\)".*/\1/p' "$STATUS_DIR/ledger-reset" 2>/dev/null || true)"
+mapfile -t anchored < <(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | { grep -E "$SET_NAME_RE" || true; } | sort)
+mismatch=""
+newest_set=""
+[ "${#anchored[@]}" -eq 0 ] || newest_set="${anchored[-1]}"
+for name in "${anchored[@]}"; do
+    if [ -n "$reset_through" ] && ! [[ "$name" > "$reset_through" ]]; then
+        continue
+    fi
+    recorded="$(sed -n 's/^# chain-head //p' "$BACKUP_DIR/$name/SHA256SUMS" 2>/dev/null | tail -n 1 || true)"
+    # A set from before heads were recorded, or one taken of an empty ledger, pins nothing.
+    if [ -z "$recorded" ] || [ "$recorded" = empty ]; then
+        continue
+    fi
+    if ! [[ "$recorded" =~ ^([0-9]{1,18})\ ([0-9a-f]{64})$ ]]; then
+        mismatch="set $name records a chain head that cannot be read"
+        break
+    fi
+    # Digits only, checked above, so this is not SQL built from anything a file could inject.
+    live="$("$PROPOLIS_BIN" pg-exec psql -X -A -t -c "SELECT encode(hash, 'hex') FROM event WHERE id = ${BASH_REMATCH[1]}")"
+    if [ "$live" != "${BASH_REMATCH[2]}" ]; then
+        if [ -z "$live" ]; then
+            mismatch="event ${BASH_REMATCH[1]}, the chain head set $name recorded, is no longer in the ledger"
+        else
+            mismatch="event ${BASH_REMATCH[1]} no longer carries the hash set $name recorded"
+        fi
+        break
+    fi
+done
+if [ -n "$mismatch" ]; then
+    if [ "${PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET:-0}" = 1 ]; then
+        write_status ledger-reset "$(printf '{"accepted_at":"%s","through":"%s"}' "$(now_iso)" "$newest_set")"
+        echo "propolis-backup: $mismatch; accepted, and sets up to $newest_set are no longer compared with the ledger"
+    else
+        STEP="checking the ledger: $mismatch"
+        echo "error: $mismatch. The ledger is not the one that was backed up: either it was restored or rolled back (then run once with PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET=1) or it was rewritten (then keep every set under $BACKUP_DIR and off the host, and see docs/operations/backup-and-restore.md, \"When the ledger does not match a backup\"). Nothing was pruned or written." >&2
+        false
+    fi
+fi
+
+STEP="pruning old sets before writing"
 # Keep the newest KEEP-1 (never fewer than 1) so the new set makes KEEP and the volume holds one
 # fewer set while it is written. A refusal or failure below therefore never costs the newest good
 # set of either reason, and never the only one.
@@ -283,6 +343,12 @@ PARTIAL="$BACKUP_DIR/.partial-$SET"
 rm -rf -- "$PARTIAL"
 mkdir -m 0700 "$PARTIAL"
 
+# Read before the dump, so the dump holds the event this names.
+STEP="reading the ledger's chain head"
+chain_head="$("$PROPOLIS_BIN" pg-exec psql -X -A -t -c "SELECT id || ' ' || encode(hash, 'hex') FROM event ORDER BY id DESC LIMIT 1")"
+[ -n "$chain_head" ] || chain_head=empty
+[[ "$chain_head" = empty || "$chain_head" =~ ^[0-9]{1,18}\ [0-9a-f]{64}$ ]] || { echo "error: could not read the ledger's chain head: ${chain_head:0:120}" >&2; false; }
+
 STEP="dumping the database"
 "$PROPOLIS_BIN" pg-exec pg_dump --format=custom --file="$PARTIAL/propolis.dump"
 STEP="checking the dump reads back"
@@ -313,7 +379,7 @@ if [ "$ENCRYPT" -eq 1 ]; then
 fi
 
 STEP="recording digests"
-(cd "$PARTIAL" && sha256sum -- "${files[@]}" > SHA256SUMS)
+(cd "$PARTIAL" && sha256sum -- "${files[@]}" > SHA256SUMS && printf '# chain-head %s\n' "$chain_head" >> SHA256SUMS)
 # An encrypted set, and only an encrypted one, is readable by the off-host pull account
 # (deploy/backup-serve.sh): ciphertext can leave the box, a plaintext dump never does.
 if [ "$ENCRYPT" -eq 1 ] && getent group propolis-backup-pull >/dev/null 2>&1; then

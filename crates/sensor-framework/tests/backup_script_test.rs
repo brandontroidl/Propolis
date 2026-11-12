@@ -24,7 +24,17 @@ const PROPOLIS_STUB: &str = r#"#!/usr/bin/env bash
 shift
 printf '%s | url=%s\n' "$*" "${DATABASE_URL:+set}" >> "$STUB_LOG"
 case "$1" in
-    psql) echo "${STUB_DB_BYTES:-4096}" ;;
+    psql)
+        # The ledger the stub answers for: "<id> <hash>" lines, the last one the chain head.
+        ledger="${STUB_LEDGER-12 1111111111111111111111111111111111111111111111111111111111111111}"
+        sql="$*"
+        case "$sql" in
+            *pg_database_size*) echo "${STUB_DB_BYTES:-4096}" ;;
+            *"ORDER BY id DESC LIMIT 1"*) printf '%s\n' "$ledger" | tail -n 1 ;;
+            *"WHERE id = "*) printf '%s\n' "$ledger" | sed -n "s/^${sql##*WHERE id = } //p" ;;
+            *) exit 98 ;;
+        esac
+        ;;
     pg_dump)
         [ -n "${STUB_SNAPSHOT:-}" ] && ls -1A "$PROPOLIS_BACKUP_ROOT/var/backups/propolis" > "$STUB_SNAPSHOT"
         [ -n "${STUB_DUMP_FAIL:-}" ] && exit 3
@@ -1008,4 +1018,203 @@ fn a_run_stopped_mid_dump_leaves_no_partial_set() {
         .status("last-failure")
         .expect("the interruption is recorded");
     assert_eq!(failure["step"], "interrupted while dumping the database");
+}
+
+// ---- the chain head each set records, and the check of earlier sets against the ledger ----
+
+const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const HASH_C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+fn chain_head_of(fx: &Fixture, set: &str) -> String {
+    std::fs::read_to_string(fx.backups().join(set).join("SHA256SUMS"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.strip_prefix("# chain-head "))
+        .next_back()
+        .expect("the set records a chain head")
+        .to_string()
+}
+
+/// Set names carry a one-second timestamp, so two runs need a second between them.
+fn next_second() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
+#[test]
+fn a_set_records_the_ledgers_chain_head_where_the_strict_digest_check_still_passes() {
+    let fx = Fixture::new();
+    let ledger = format!("7 {HASH_A}\n9 {HASH_B}");
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &ledger)]));
+    let set = &fx.sets()[0];
+    assert_eq!(chain_head_of(&fx, set), format!("9 {HASH_B}"));
+
+    // The off-host pull verifies a set with exactly this command (deploy/backup-pull.sh); the
+    // head is a comment line so a pull script from before it existed still accepts the set.
+    let check = Command::new("sha256sum")
+        .args(["--check", "--quiet", "--strict", "SHA256SUMS"])
+        .current_dir(fx.backups().join(set))
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{}", stderr_of(&check));
+
+    // The head is read before the dump starts, so the dump holds the event it names.
+    let log = fx.stub_log();
+    let head = log.find("ORDER BY id DESC LIMIT 1").expect("head read");
+    let dump = log.find("pg_dump").expect("dump ran");
+    assert!(head < dump, "{log}");
+}
+
+#[test]
+fn an_empty_ledger_is_recorded_as_empty_and_pins_nothing() {
+    let fx = Fixture::new();
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", "")]));
+    assert_eq!(chain_head_of(&fx, &fx.sets()[0]), "empty");
+    next_second();
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &format!("1 {HASH_A}"))]));
+    assert_eq!(fx.sets().len(), 2);
+}
+
+#[test]
+fn a_ledger_that_only_grew_passes_the_check() {
+    let fx = Fixture::new();
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &format!("7 {HASH_A}"))]));
+    next_second();
+    let grown = format!("7 {HASH_A}\n9 {HASH_B}");
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &grown)]));
+    assert_eq!(fx.sets().len(), 2);
+    assert!(fx.status("last-failure").is_none());
+}
+
+/// The ledger no longer agrees with what an earlier set recorded. The run stops before it prunes,
+/// dumps or writes anything, so the sets that show what the ledger held are all still there.
+#[test]
+fn a_rewritten_ledger_stops_the_run_before_anything_is_pruned_or_written() {
+    let fx = Fixture::new();
+    let original = format!("7 {HASH_A}");
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &original)]));
+    next_second();
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &original)]));
+    let before = fx.sets();
+    assert_eq!(before.len(), 2);
+    std::fs::write(&fx.log, b"").unwrap();
+    next_second();
+
+    // Event 7 is still there with another hash: the chain was recomputed over changed content.
+    let rewritten = format!("7 {HASH_C}\n9 {HASH_B}");
+    // KEEP=1 would prune the older set before writing; the check comes first.
+    let env = [
+        ("STUB_LEDGER", rewritten.as_str()),
+        ("PROPOLIS_BACKUP_KEEP", "1"),
+    ];
+    let output = fx.run(&[], &env);
+    assert!(!output.status.success());
+    let err = stderr_of(&output);
+    assert!(err.contains("event 7 no longer carries the hash"), "{err}");
+    assert!(
+        err.contains("PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET=1"),
+        "{err}"
+    );
+    assert_eq!(fx.sets(), before, "nothing pruned, nothing written");
+    assert!(!fx.stub_log().contains("pg_dump"), "{}", fx.stub_log());
+    let failure = fx.status("last-failure").expect("the failure is recorded");
+    assert!(
+        failure["step"]
+            .as_str()
+            .unwrap()
+            .starts_with("checking the ledger: event 7 no longer carries the hash"),
+        "{failure}"
+    );
+
+    // The recorded event gone altogether (a shorter ledger) is the same finding.
+    let output = fx.run(&[], &[("STUB_LEDGER", &format!("3 {HASH_B}"))]);
+    assert!(!output.status.success());
+    assert!(
+        stderr_of(&output).contains("is no longer in the ledger"),
+        "{}",
+        stderr_of(&output)
+    );
+    assert_eq!(fx.sets(), before);
+}
+
+/// After a restore or a rollback the operator accepts the new ledger once. The earlier sets are
+/// then left out of the comparison; the set written by that run pins the new ledger as usual.
+#[test]
+fn an_accepted_reset_is_remembered_and_the_new_ledger_is_then_held_to_its_own_sets() {
+    let fx = Fixture::new();
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &format!("7 {HASH_A}"))]));
+    let old = fx.sets();
+    next_second();
+
+    let restored = format!("7 {HASH_C}");
+    let accept = [
+        ("STUB_LEDGER", restored.as_str()),
+        ("PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET", "1"),
+    ];
+    let output = fx.run(&[], &accept);
+    assert_ok(&output);
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("accepted"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let reset = fx
+        .status("ledger-reset")
+        .expect("the acceptance is recorded");
+    assert_eq!(reset["through"], old[0].as_str());
+    assert_eq!(fx.sets().len(), 2);
+    next_second();
+
+    // Without the variable: the old set no longer counts, the new one matches.
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &restored)]));
+    assert_eq!(fx.sets().len(), 3);
+    next_second();
+
+    // The acceptance covered the sets that existed then, not the ledger from now on.
+    let output = fx.run(&[], &[("STUB_LEDGER", &format!("7 {HASH_B}"))]);
+    assert!(!output.status.success());
+    assert!(
+        stderr_of(&output).contains("event 7 no longer carries the hash"),
+        "{}",
+        stderr_of(&output)
+    );
+}
+
+/// The variable does nothing on a run that finds no mismatch: it cannot be left set to switch the
+/// check off, because each use covers only the sets that exist at that moment.
+#[test]
+fn accepting_a_reset_when_nothing_mismatches_records_nothing() {
+    let fx = Fixture::new();
+    let ledger = format!("7 {HASH_A}");
+    let env = [
+        ("STUB_LEDGER", ledger.as_str()),
+        ("PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET", "1"),
+    ];
+    assert_ok(&fx.run(&[], &env));
+    next_second();
+    assert_ok(&fx.run(&[], &env));
+    assert!(fx.status("ledger-reset").is_none());
+}
+
+#[test]
+fn a_chain_head_that_cannot_be_read_is_a_mismatch_not_a_pass() {
+    let fx = Fixture::new();
+    assert_ok(&fx.run(&[], &[("STUB_LEDGER", &format!("7 {HASH_A}"))]));
+    let sums = fx.backups().join(&fx.sets()[0]).join("SHA256SUMS");
+    let text = std::fs::read_to_string(&sums).unwrap();
+    std::fs::write(
+        &sums,
+        text.replace(&format!("7 {HASH_A}"), "7; DROP TABLE event"),
+    )
+    .unwrap();
+    next_second();
+    let output = fx.run(&[], &[("STUB_LEDGER", &format!("7 {HASH_A}"))]);
+    assert!(!output.status.success());
+    assert!(
+        stderr_of(&output).contains("records a chain head that cannot be read"),
+        "{}",
+        stderr_of(&output)
+    );
+    // The unreadable text never reached a query.
+    assert!(!fx.stub_log().contains("DROP"), "{}", fx.stub_log());
 }

@@ -80,6 +80,24 @@ console rDNS parse booleans more broadly (called out below).
 - Fail: absent **or** empty string → **abort** (empty treated as missing via
   `.filter(|s| !s.is_empty())`).
 
+### `PROPOLIS_MIGRATE_DATABASE_URL`
+- Read by: `propolis migrate` (`crates/propolis/src/db_roles.rs#run_cli`), never by the
+  daemon. `deploy/migrate.sh` takes it from `/etc/propolis/migrate.env` and hands it over in
+  the environment.
+- Required: no. Set only where the [database roles are split](../operations/database-roles.md):
+  the connection string of the role that owns the schema. With it, `propolis migrate` migrates
+  as that role and resets the grants of the role `DATABASE_URL` names. Without it,
+  `propolis migrate` migrates as `DATABASE_URL`, as the daemon does at startup.
+- It must not be in `propolis.env` or any file a unit loads: the daemon holding the owner's
+  credential is what the split prevents.
+
+### `PROPOLIS_ADMIN_DATABASE_URL`
+- Read by: `propolis migrate --init-roles` only (`crates/propolis/src/db_roles.rs#run_cli`).
+- Required: for that command. The connection string of a PostgreSQL superuser, used once to
+  move ownership of the database from the runtime role to the owner role
+  ([procedure](../operations/database-roles.md#splitting-the-roles-on-an-existing-node)). Pass it
+  on the command's own environment; do not store it.
+
 ### `RUST_LOG`
 - Read by: every binary that logs (all except `provision-certs` and `propolis-watch`), as `tracing_subscriber`'s standard `EnvFilter`
   variable.

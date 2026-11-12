@@ -293,6 +293,9 @@ install -m 0755 "$SCRIPT_DIR/backup.sh" /usr/local/sbin/propolis-backup
 for unit in propolis-backup.service propolis-backup.timer; do
     install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
 done
+# The owner-role migration, run below between stopping and starting propolis where the roles are
+# split; inert where /etc/propolis/migrate.env names no owner URL.
+install -m 0755 "$SCRIPT_DIR/migrate.sh" /usr/local/sbin/propolis-migrate
 # Every Propolis unit names this in OnFailure=; installed with them, nothing to enable.
 install -m 0755 "$SCRIPT_DIR/alert.sh" /usr/local/sbin/propolis-alert
 # The public-feed push runs from the operator's cron as propolis-blocklist out of a root-owned copy
@@ -346,8 +349,22 @@ if systemctl is-enabled --quiet gateway.service 2>/dev/null; then
     systemctl restart gateway.service
 fi
 
-echo "==> restarting propolis (runs migrations)"
-systemctl restart propolis.service
+# Where the database roles are split (docs/operations/database-roles.md) the daemon's role cannot
+# migrate, and refuses to start on a schema older than its binary. The owner role migrates here,
+# with propolis stopped so the old release never runs against the new schema: the same order a
+# restart gives a single-role node, whose daemon migrates as it starts.
+if /usr/local/sbin/propolis-migrate --configured; then
+    echo "==> stopping propolis, migrating as the owner role, starting propolis"
+    systemctl stop propolis.service
+    if ! /usr/local/sbin/propolis-migrate; then
+        echo "error: the migration failed and propolis is stopped. Fix the cause and run 'propolis-migrate && systemctl start propolis', or put the previous release back with deploy/rollback.sh" >&2
+        exit 1
+    fi
+    systemctl start propolis.service
+else
+    echo "==> restarting propolis (runs migrations)"
+    systemctl restart propolis.service
+fi
 
 echo "==> restarting shipper (after gateway, so it dials a gateway that is already up)"
 if systemctl is-enabled --quiet shipper.service 2>/dev/null; then

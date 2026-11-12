@@ -6,7 +6,6 @@
 
 mod config;
 mod ops_alert;
-mod pg_exec;
 mod runtime_lag;
 mod supervisor;
 
@@ -23,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 use config::SensorLogConfig;
 use ops_alert::condition::{IntakeProgress, SensorIntake, SupervisorHandle};
 use ops_alert::conditions::intake::progress_from_batch;
+use propolis::{db_roles, pg_exec};
 use supervisor::spawn_supervised_named;
 
 use console::AppState;
@@ -1078,6 +1078,16 @@ async fn main() {
         }
     }
 
+    // Schema migration as the owner role, or a report on the runtime role (`--check`). Ahead of
+    // config for the same reason: it needs only the two database URLs and must never start the
+    // daemon.
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().map(String::as_str) == Some("migrate") {
+            std::process::exit(db_roles::run_cli(&args[1..]).await);
+        }
+    }
+
     // Operator query over the event database. Still ahead of tracing, migrations and every
     // listener: it needs only DATABASE_URL and must never start the daemon.
     {
@@ -1128,20 +1138,12 @@ async fn main() {
         }
     };
 
-    // 3. Run migrations (core-scoring + review + fleet), each under its own bookkeeping table.
-    if let Err(e) = sqlx::migrate!("../core-scoring/migrations")
-        .run(&pool)
-        .await
-    {
-        tracing::error!(error = %e, "propolis: core-scoring migrations failed");
-        std::process::exit(1);
-    }
-    if let Err(e) = review::migrator().run(&pool).await {
-        tracing::error!(error = %e, "propolis: review migrations failed");
-        std::process::exit(1);
-    }
-    if let Err(e) = fleet::migrator().run(&pool).await {
-        tracing::error!(error = %e, "propolis: fleet migrations failed");
+    // 3. Bring the schema up to date, or check that it is. A role that owns the schema migrates
+    // (core-scoring + review + fleet, each under its own bookkeeping table); the runtime role of a
+    // split-role deployment cannot, and refuses to start on a schema `propolis migrate` has not
+    // brought up to this binary's. See `db_roles`.
+    if let Err(e) = db_roles::prepare_schema(&pool).await {
+        tracing::error!(error = %e, "propolis: the database schema is not ready");
         std::process::exit(1);
     }
 

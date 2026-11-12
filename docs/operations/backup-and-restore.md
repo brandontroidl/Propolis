@@ -25,7 +25,7 @@ boot. `install.sh` and `upgrade.sh` install and enable it. Each run writes one s
 |---|---|
 | `propolis.dump` | the database, by the `pg_dump` command [below](#database) |
 | `state.tgz` | the spool, configuration and SSH host key, by the `tar` command [below](#spool-and-configuration) |
-| `SHA256SUMS` | the digest of each file as stored |
+| `SHA256SUMS` | the digest of each file as stored, and a comment line `# chain-head <event id> <hash>` (or `# chain-head empty`): the newest ledger event when the dump began |
 
 `crates/propolis/tests/restore_rehearsal.rs` fails the build if the script's dump
 options or archived paths stop matching the commands on this page.
@@ -102,6 +102,41 @@ Run one by hand with `sudo systemctl start propolis-backup.service`, or
 
 A set on the same disk survives a bad upgrade, a deleted table or a corrupted ledger.
 It does not survive losing the host: copy sets off the box, as below.
+
+## When the ledger does not match a backup
+
+The hash chain shows that a ledger is consistent with itself. Someone able to rewrite the
+ledger can recompute the chain, so consistency alone does not show the ledger is the one that
+was recorded. The chain head in each set does: before a run prunes or writes anything, it
+looks up in the live ledger the event every set under `/var/backups/propolis` recorded
+(`deploy/backup.sh#checking the ledger against the chain heads earlier sets recorded`). If one
+is missing or carries another hash the run stops, deletes nothing, and fails with the event and
+the set named, which raises the [backup alert](health-and-observability.md). The head is a
+comment line so `sha256sum --check --strict`, and an off-host pull script from before it
+existed, still accept the file.
+
+There are two causes, and the response differs:
+
+- **You restored or rolled back the database.** The ledger really is a different one. Accept
+  it once; the sets that exist now are recorded as belonging to the earlier ledger
+  (`/var/lib/propolis/backup-status/ledger-reset`) and are no longer compared, and the set this
+  run writes pins the new ledger.
+
+  ```
+  # Example - run as root, once, after a restore or a rollback with --with-database.
+  PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET=1 propolis-backup
+  ```
+
+  The variable does nothing on a run that finds no mismatch, so it cannot be left set to
+  switch the check off.
+- **You did neither.** Treat the ledger as rewritten. Keep every set under
+  `/var/backups/propolis` and every off-host copy; do not run the command above. The sets
+  hold the ledger as it was. Compare a set's head with a restored copy of an earlier dump, or
+  with an off-host copy of the same set, to find when the two diverged.
+
+What this cannot see: events appended and removed again between two backups, and anything on
+a host whose root account also controls every copy of its backups. The second is what
+[off-host copies](#off-host-copies) are for.
 
 ## Off-host copies
 
@@ -286,7 +321,9 @@ if you can, so a data-restore workflow never needs to touch the secret material.
    are `0600`, `root:root` (`watch.env` is `root:propolis-watch` `0640`).
 3. **Restore the database.** `pg_dump` records object ownership and grants but
    not roles, so on a new PostgreSQL server create the daemon's `propolis` role
-   first, then an empty database it owns, then load the dump:
+   first, then an empty database it owns, then load the dump. Where the
+   [database roles are split](database-roles.md#restoring-a-dump), create both roles
+   and make the owner role (`propolis_owner`) the database's owner instead:
 
    ```
    # Example - run as a PostgreSQL superuser on the new server.
@@ -323,7 +360,12 @@ if you can, so a data-restore workflow never needs to touch the secret material.
    The SSH host key under
    `/var/lib/propolis/ssh` restores the prior fingerprint; omit it only if you
    intend a fresh identity.
-5. **Start the platform** and verify. On startup the daemon connects, runs
+5. **Tell the backup the ledger changed.** On a host that still holds backup sets
+   of the ledger you replaced, the next backup would stop because the restored
+   ledger does not hold their chain heads. Run one backup with
+   `PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET=1`
+   ([above](#when-the-ledger-does-not-match-a-backup)).
+6. **Start the platform** and verify. On startup the daemon connects, runs
    migrations, and spawns subsystems; confirm liveness/readiness per
    [health and observability](health-and-observability.md) and confirm the feed
    rebuilds. The publisher will regenerate `/var/lib/propolis/feed/current` on

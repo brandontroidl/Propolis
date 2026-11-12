@@ -39,7 +39,9 @@ in two independent places:
 - a `BEFORE INSERT` trigger rejects any row whose `prev_hash` does not match the current
   chain head (fail-closed);
 - in the production database, `UPDATE`/`DELETE`/`TRUNCATE` on `event` are **revoked**
-  from the application role, which keeps only `INSERT`.
+  from the application role, which keeps only `INSERT`. Where the operator has split the
+  database roles the application role does not own the table either, so it cannot undo the
+  revoke ([database roles](../operations/database-roles.md)).
 
 The canonical encoding is pinned by a golden test vector; changing it would invalidate
 every historical hash.

@@ -89,7 +89,10 @@ Two migrations back the chain at the database, not just in Rust:
   name `propolis` and the presence of the `propolis` role), the hardening migration
   runs `REVOKE UPDATE, DELETE, TRUNCATE ON event FROM propolis`. The application role
   keeps `INSERT` for intake but **cannot mutate, delete, or truncate** the ledger.
-  Test databases skip the revoke. The same migration also adds CHECK constraints
+  Test databases skip the revoke. A revoke does not bind a table's owner, so this holds
+  against the daemon's own role only where an owner role runs the migrations and the daemon
+  connects as a separate runtime role
+  ([database roles](../operations/database-roles.md)). The same migration also adds CHECK constraints
   (32-byte hash, non-empty sensor, confidence in [0,1], non-negative weight) after
   deleting any rogue rows.
 

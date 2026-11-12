@@ -59,9 +59,16 @@ plaintext set is 0700 root with 0600 files; an encrypted set is 0750 with 0640 f
 `propolis-backup-pull`, the account the off-host pull logs into, whose home
 `/var/lib/propolis-backup-pull` (and its `.ssh`) are root-owned like `propolis-watch`'s. Its status files are in `/var/lib/propolis/backup-status`
 (0755 root, files 0644; `deploy/provision.sh#ensure_dir /var/lib/propolis/backup-status`):
-`last-success`, `last-failure`, and the `lock` that keeps two runs apart. Age recipients
+`last-success`, `last-failure`, `ledger-reset` (written when an operator accepts a restored
+ledger), and the `lock` that keeps two runs apart. Age recipients
 for encrypted sets are read from `/etc/propolis/backup-recipients.txt`. See
 [backup and restore](../operations/backup-and-restore.md#the-nightly-backup).
+
+Where the [database roles are split](../operations/database-roles.md),
+`/etc/propolis/migrate.env` (0600 root:root, created by the operator) holds the schema owner's
+`PROPOLIS_MIGRATE_DATABASE_URL`. `/usr/local/sbin/propolis-migrate` (`deploy/migrate.sh`) is its
+only reader; no unit loads it and `deploy/propolis.service#InaccessiblePaths=-/etc/propolis/migrate.env`
+and the sensor units deny it.
 
 Each upgrade keeps the release it replaces in `/var/lib/propolis/rollback/<UTC time>-<commit>`
 (0700 root; `deploy/rollback.sh#save`): its binaries, `propolis-*` helpers, unit files, deploy

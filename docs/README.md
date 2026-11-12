@@ -26,6 +26,7 @@ for everything else.
   [campaigns and indicators](operations/campaigns.md),
   [retention](operations/retention.md),
   [captured content handling](operations/captured-content-handling.md),
+  [database roles](operations/database-roles.md),
   [backup and restore](operations/backup-and-restore.md),
   [upgrade, rollback and DR](operations/upgrade-rollback-and-dr.md).
 - **Understand what it is safe to expose** - [threat model](security/threat-model.md),

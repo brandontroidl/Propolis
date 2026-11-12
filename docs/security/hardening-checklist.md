@@ -127,6 +127,10 @@ references by construction. The feed *contents* are safe to publish. Still:
 - Confirm the production `event` table has had `UPDATE/DELETE/TRUNCATE` revoked
   from the `propolis` role (migration `0004` does this only when the database is
   named `propolis`). The hash-chain trigger (`0005`) must be present.
+- Split the database roles so the daemon does not own the ledger it appends to: a
+  revoke does not bind a table's owner. Then `propolis-migrate --check` must print
+  `ledger: protected` and exit 0. See
+  [../operations/database-roles.md](../operations/database-roles.md).
 - Establish and **test** an off-host backup and restore path - a single-node
   deployment has no built-in redundancy (see [residual-risks.md](./residual-risks.md)).
   A backup is unverified until you have restored from it. See

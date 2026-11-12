@@ -98,6 +98,19 @@ fn url_query(url: &str) -> Result<Vec<(String, String)>, String> {
         .collect()
 }
 
+/// Whether the URL itself names the role to connect as, in its user information or a `user`
+/// setting. Without one the driver falls back to the caller's operating-system user, which differs
+/// between the daemon and a root-run tool.
+pub(crate) fn names_user(url: &str) -> Result<bool, String> {
+    let (authority, _) = split_url(url)?;
+    Ok(authority
+        .rsplit_once('@')
+        .is_some_and(|(userinfo, _)| !userinfo.split(':').next().unwrap_or("").is_empty())
+        || url_query(url)?
+            .iter()
+            .any(|(k, v)| k == "user" && !v.is_empty()))
+}
+
 fn ssl_mode_name(mode: PgSslMode) -> &'static str {
     match mode {
         PgSslMode::Disable => "disable",
@@ -120,12 +133,7 @@ fn connection_env(url: &str, tool: &str) -> Result<Vec<(String, String)>, String
     // as) but this tool, run by the root backup job, would connect as root. And libpq's
     // verify-ca/verify-full read a root certificate from the caller's home, which the backup unit
     // hides, while the daemon checks against its own trust store.
-    let (authority, _) = split_url(url)?;
-    let names_user = authority
-        .rsplit_once('@')
-        .is_some_and(|(userinfo, _)| !userinfo.split(':').next().unwrap_or("").is_empty())
-        || query.iter().any(|(k, v)| k == "user" && !v.is_empty());
-    if !names_user {
+    if !names_user(url)? {
         return Err(
             "DATABASE_URL names no user; add it (postgres://propolis@...) so every \
                     tool connects as the daemon does"

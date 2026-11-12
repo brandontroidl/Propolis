@@ -4,6 +4,25 @@
 
 ### Upgrade note
 
+- **The ledger's append-only control did not bind the daemon's own role, and now can.** The
+  control is a revoke, and PostgreSQL does not apply a revoke to a table's owner. The daemon
+  connects as the role that ran the migrations, so it owned `event` and could grant itself
+  `UPDATE` and `DELETE` back or disable the chain trigger. Nothing changes on upgrade: a node
+  with one role runs as before and now logs this at every start. To close it, split the roles
+  once ([database roles](docs/operations/database-roles.md)): an owner role migrates
+  (`propolis migrate`, run by `upgrade.sh` through `/usr/local/sbin/propolis-migrate`) and the
+  daemon's role keeps `SELECT` and `INSERT` on the ledger and owns nothing.
+  `propolis-migrate --check` reports which state a node is in.
+- **Backups now check the ledger against earlier backups, and can stop.** Each set records the
+  ledger's chain head, and each run first looks up the heads earlier sets recorded. After a
+  database restore, or a rollback with `--with-database`, the next backup fails until you run
+  one with `PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET=1`
+  ([why and what else it can mean](docs/operations/backup-and-restore.md#when-the-ledger-does-not-match-a-backup)).
+  Sets written before this release record no head and are not compared.
+- **A new single-role database on PostgreSQL 16 or earlier now migrates.** In a database named
+  `propolis`, migration 0004 revokes the owner's own `UPDATE`, `DELETE` and `TRUNCATE`, and
+  migration 0014's `LOCK TABLE event IN SHARE MODE` was then refused with `permission denied for
+  table event`. The daemon now lends itself `UPDATE` for the retry and puts the revoke back.
 - **Upgrade intake before the sensors** when they run on different hosts (a split deployment). An
   intake that predates the shell reply field ignores it, so a reply a newer sensor records in the
   meantime is dropped: the event is ingested without it and the console shows none for that

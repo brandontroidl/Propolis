@@ -55,8 +55,10 @@ The script (run as root, `sudo ./deploy/upgrade.sh [--accept-origin]`):
 5. Restarts each `sensor-*.service` **only if it is enabled**, then `gateway.service`
    if enabled.
 6. Restarts `propolis.service`, so the daemon runs any new migrations after the
-   binaries are in place, then `shipper.service` if enabled (after the gateway it
-   dials). `propolis.service` is restarted on every host, so the script must not be
+   binaries are in place. Where the [database roles are split](database-roles.md) the
+   daemon cannot migrate: the script stops it, runs `propolis-migrate` as the owner role,
+   and starts it, and a failed migration ends the upgrade with the daemon stopped. Then
+   `shipper.service` if enabled (after the gateway it dials). `propolis.service` is restarted on every host, so the script must not be
    run on a collector of a [split deployment](split-deployment.md#upgrading).
    The "restarting propolis" step waits for the old process to stop before the new one
    starts, which takes at most 37 s (30 s subsystem grace, 2 s abort, 5 s pool close; see
@@ -199,10 +201,12 @@ others in [residual risks](../security/residual-risks.md#deploying-from-the-repo
 
 ### Migrations are additive and run at startup
 
-There is **no separate migrate step**. The daemon embeds its migrations
-(`sqlx::migrate!`) and runs them at startup: on boot it connects the pool, runs
-the core-scoring migration set then the review migration set, and exits with a
-non-zero status if either fails (a fail-fast, not a silent skip). The migration
+On a node with one database role there is **no separate migrate step**. The daemon
+embeds its migrations (`sqlx::migrate!`) and runs them at startup: on boot it connects
+the pool, runs the core-scoring, review and fleet migration sets, and exits with a
+non-zero status if one fails (a fail-fast, not a silent skip). On a node with
+[split database roles](database-roles.md) the same sets are run by `propolis migrate` as
+the owner role, and the daemon only checks that they are applied. The migration
 inventory is owned by [reference/database.md](../reference/database.md).
 
 Migrations are additive by design: new columns arrive with defaults or as
@@ -255,7 +259,11 @@ current database is renamed to `<name>_before_rollback_<time>`, a new empty one 
 owned by the same role, and the dump is restored into it by the
 [documented procedure](backup-and-restore.md#restore-procedure). Events recorded since the
 upgrade are in the renamed database, not the restored one; drop it yourself once you no longer
-need them. This needs PostgreSQL on the same host (the script runs `psql` and `pg_restore` as
+need them. The restored ledger no longer holds the chain heads later backups recorded, so run one
+backup with `PROPOLIS_BACKUP_ACCEPT_LEDGER_RESET=1` afterwards
+([why](backup-and-restore.md#when-the-ledger-does-not-match-a-backup)). Rolling back to a release
+from before `propolis migrate` on a node with split roles also needs
+[ownership handed back](database-roles.md#going-back-to-one-role). This needs PostgreSQL on the same host (the script runs `psql` and `pg_restore` as
 the `postgres` user); restore a remote database by hand with that page. An encrypted dump needs
 the age identity that decrypts it: pass `--identity <file>`, or keep a box-local key at
 `/etc/propolis/backup-identity.txt` (root, 0600) whose public half is also in

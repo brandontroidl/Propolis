@@ -75,6 +75,12 @@ fn kexinit_offering(kex: &str) -> Vec<u8> {
 /// Connect and send a KEXINIT offering only `kex`, stopping before the exchange's own message.
 async fn connect_offering(addr: SocketAddr, kex: &str) -> TcpStream {
     let mut stream = TcpStream::connect(addr).await.unwrap();
+    // The exchange packet is written right behind the KEXINIT. With Nagle's algorithm on, the
+    // kernel holds that second small write until the first is acknowledged, and the server, with
+    // nothing to send yet, delays the acknowledgement by about 40 ms. A test that times the
+    // exchange from the client would count that wait as exchange cost, though the server never
+    // spent it: the pacing-hold test read a cost of 60 ms for an exchange the server timed at 25.
+    stream.set_nodelay(true).unwrap();
     let mut line = Vec::new();
     loop {
         let b = stream.read_u8().await.unwrap();

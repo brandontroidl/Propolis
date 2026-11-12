@@ -61,6 +61,13 @@ Details that are load-bearing:
   test` through `tee` would report `tee`'s success and pass a red suite
   (`.github/workflows/ci.yml#Tests (serial, frozen lockfile)`).
 - **`--locked`** enforces the committed `Cargo.lock` frozen (clippy + tests jobs).
+- **The tests job builds with line tables only** (`.github/workflows/ci.yml#CARGO_PROFILE_DEV_DEBUG`)
+  and first removes toolchains the hosted image ships and the job never uses
+  (`.github/workflows/ci.yml#Free runner disk space`). With full debug info the suite's test
+  executables did not fit on the runner and the job stopped while compiling, before any test
+  ran. A panic's backtrace still names the file and line. A local build is unaffected: the
+  setting is in the job's environment, not in `Cargo.toml`. `Report disk use` prints the space
+  left at the end of every run.
 - An advisory `Report test totals` step (`if: always()`) sums passed/failed/ignored
   and counts test binaries into the run summary; it never fails the job
   (`.github/workflows/ci.yml#Report test totals`). It exists so a sudden drop in how much ran is visible to a

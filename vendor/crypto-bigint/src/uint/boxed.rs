@@ -275,7 +275,7 @@ impl BoxedUint {
     /// Construct an [`Odd`] reference, returning [`None`] in the event `self` is even.
     #[must_use]
     pub fn as_odd_vartime(&self) -> Option<&Odd<Self>> {
-        if !self.is_odd().to_bool_vartime() {
+        if !self.is_odd().to_bool() {
             None
         } else {
             Some(Odd::new_ref_unchecked(self))
@@ -378,7 +378,7 @@ impl BoxedUint {
 
     /// Returns `true` if the integer's bit size is smaller or equal to `bits`.
     pub(crate) fn is_within_bits(&self, bits: u32) -> bool {
-        bits >= self.bits_precision() || bits >= self.bits()
+        bits >= self.bits_precision() || bits >= self.bit_width()
     }
 }
 

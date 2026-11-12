@@ -51,6 +51,10 @@ The implementation contained in this crate has never been independently audited!
 
 USE AT YOUR OWN RISK!
 
+Below are security issues this crate has experienced in the past:
+
+- [RUSTSEC-2026-0385]: Non-constant-time mask generation and `u128` comparisons
+
 ## Minimum Supported Rust Version (MSRV) Policy
 
 MSRV increases are not considered breaking changes and can happen in patch releases.
@@ -79,7 +83,7 @@ dual licensed as above, without any additional terms or conditions.
 [docs-image]: https://docs.rs/ctutils/badge.svg
 [docs-link]: https://docs.rs/ctutils/
 [license-image]: https://img.shields.io/badge/license-Apache2.0/MIT-blue.svg
-[msrv-image]: https://img.shields.io/badge/rustc-1.85+-blue.svg
+[msrv-image]: https://img.shields.io/badge/rustc-1.87+-blue.svg
 [build-image]: https://github.com/RustCrypto/utils/actions/workflows/ctutils.yml/badge.svg
 [build-link]: https://github.com/RustCrypto/utils/actions/workflows/ctutils.yml
 [chat-image]: https://img.shields.io/badge/zulip-join_chat-blue.svg
@@ -91,3 +95,4 @@ dual licensed as above, without any additional terms or conditions.
 [`cmov`]: https://docs.rs/cmov
 [`subtle`]: https://docs.rs/subtle
 [`crypto-bigint`]: https://docs.rs/crypto-bigint
+[RUSTSEC-2026-0385]: https://rustsec.org/advisories/RUSTSEC-2026-0385.html

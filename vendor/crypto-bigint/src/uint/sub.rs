@@ -1,9 +1,7 @@
 //! [`Uint`] subtraction operations.
 
 use super::Uint;
-use crate::{
-    Checked, CheckedSub, Choice, CtOption, Limb, Sub, SubAssign, Wrapping, WrappingSub, word,
-};
+use crate::{Checked, CheckedSub, CtOption, Limb, Sub, SubAssign, Wrapping, WrappingSub, word};
 
 impl<const LIMBS: usize> Uint<LIMBS> {
     /// Computes `self - (rhs + borrow)`, returning the result along with the new borrow.
@@ -28,29 +26,6 @@ impl<const LIMBS: usize> Uint<LIMBS> {
         }
 
         (Self { limbs }, borrow)
-    }
-
-    /// Perform wrapping subtraction, returning the truthy value as the second element of
-    /// the tuple if an underflow has occurred.
-    #[inline]
-    #[must_use]
-    pub(crate) const fn conditional_borrowing_sub(
-        &self,
-        rhs: &Self,
-        choice: Choice,
-    ) -> (Self, Choice) {
-        let mut limbs = [Limb::ZERO; LIMBS];
-        let mask = Limb::select(Limb::ZERO, Limb::MAX, choice);
-        let mut borrow = Limb::ZERO;
-
-        let mut i = 0;
-        while i < LIMBS {
-            let masked_rhs = rhs.limbs[i].bitand(mask);
-            (limbs[i], borrow) = self.limbs[i].borrowing_sub(masked_rhs, borrow);
-            i += 1;
-        }
-
-        (Self { limbs }, borrow.lsb_to_choice())
     }
 
     /// Perform saturating subtraction, returning `ZERO` on underflow.
@@ -137,8 +112,6 @@ impl<const LIMBS: usize> WrappingSub for Uint<LIMBS> {
 
 #[cfg(test)]
 mod tests {
-    use ctutils::Choice;
-
     use crate::{CheckedSub, Limb, U128};
 
     #[test]
@@ -157,24 +130,40 @@ mod tests {
     }
 
     #[test]
-    fn conditional_borrowing_sub_no_sub() {
-        let (res, borrow) = U128::ONE.conditional_borrowing_sub(&U128::ONE, Choice::FALSE);
-        assert_eq!(res, U128::ONE);
-        assert!(!borrow.to_bool_vartime());
-    }
+    fn borrowing_sub_matches_u128() {
+        use crate::Word;
 
-    #[test]
-    fn conditional_borrowing_sub_no_borrow() {
-        let (res, borrow) = U128::ONE.conditional_borrowing_sub(&U128::ZERO, Choice::TRUE);
-        assert_eq!(res, U128::ONE);
-        assert!(!borrow.to_bool_vartime());
-    }
+        // Cross both 32-bit and 64-bit limb boundaries, including propagation through zero limbs.
+        let values = [
+            0,
+            1,
+            2,
+            (1 << 32) - 1,
+            1 << 32,
+            (1 << 64) - 1,
+            1 << 64,
+            (1 << 127) - 1,
+            1 << 127,
+            u128::MAX - 1,
+            u128::MAX,
+        ];
 
-    #[test]
-    fn conditional_borrowing_sub_borrow() {
-        let (res, borrow) = U128::ZERO.conditional_borrowing_sub(&U128::ONE, Choice::TRUE);
-        assert_eq!(res, U128::MAX);
-        assert!(borrow.to_bool_vartime());
+        for lhs in values {
+            for rhs in values {
+                for borrow in [0, 1, 1 << (Word::BITS - 1), Word::MAX] {
+                    let (expected, b1) = lhs.overflowing_sub(rhs);
+                    let (expected, b2) =
+                        expected.overflowing_sub(u128::from(borrow >> (Word::BITS - 1)));
+                    let expected_borrow = Limb(Word::from(b1 | b2).wrapping_neg());
+
+                    assert_eq!(
+                        U128::from(lhs).borrowing_sub(&U128::from(rhs), Limb(borrow)),
+                        (U128::from(expected), expected_borrow),
+                        "lhs={lhs:#x}, rhs={rhs:#x}, borrow={borrow:#x}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

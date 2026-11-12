@@ -1,4 +1,4 @@
-use crate::{BitOps, Choice, Word};
+use crate::{BitOps, Choice, Word, primitives};
 
 use super::Limb;
 
@@ -46,32 +46,42 @@ impl Limb {
         }
     }
 
-    /// Calculate the number of bits needed to represent this number.
+    /// Returns the minimum number of bits required to represent `self`.
+    ///
+    /// Returns zero if `self` is zero.
     #[inline(always)]
     #[must_use]
+    pub const fn bit_width(self) -> u32 {
+        Limb::BITS - self.leading_zeros()
+    }
+
+    /// Deprecated alias for [`Self::bit_width`].
+    #[deprecated(since = "0.7.11", note = "please use `bit_width` instead")]
+    #[inline]
+    #[must_use]
     pub const fn bits(self) -> u32 {
-        Limb::BITS - self.0.leading_zeros()
+        self.bit_width()
     }
 
     /// Calculate the number of leading zeros in the binary representation of this number.
     #[inline(always)]
     #[must_use]
     pub const fn leading_zeros(self) -> u32 {
-        self.0.leading_zeros()
+        primitives::leading_zeros(self.0)
     }
 
     /// Calculate the number of trailing zeros in the binary representation of this number.
     #[inline(always)]
     #[must_use]
     pub const fn trailing_zeros(self) -> u32 {
-        self.0.trailing_zeros()
+        primitives::trailing_zeros(self.0)
     }
 
     /// Calculate the number of trailing ones the binary representation of this number.
     #[inline(always)]
     #[must_use]
     pub const fn trailing_ones(self) -> u32 {
-        self.0.trailing_ones()
+        primitives::trailing_zeros(!self.0)
     }
 
     /// Clear bits at or above the given bit position.
@@ -100,7 +110,7 @@ impl BitOps for Limb {
 
     #[inline(always)]
     fn bits(&self) -> u32 {
-        Limb::BITS - self.0.leading_zeros()
+        Limb::bit_width(*self)
     }
 
     #[inline(always)]
@@ -110,7 +120,7 @@ impl BitOps for Limb {
 
     #[inline(always)]
     fn leading_zeros(&self) -> u32 {
-        self.0.leading_zeros()
+        Limb::leading_zeros(*self)
     }
 
     #[inline(always)]
@@ -130,12 +140,12 @@ impl BitOps for Limb {
 
     #[inline(always)]
     fn trailing_ones(&self) -> u32 {
-        self.0.trailing_ones()
+        Limb::trailing_ones(*self)
     }
 
     #[inline(always)]
     fn trailing_zeros(&self) -> u32 {
-        self.0.trailing_zeros()
+        Limb::trailing_zeros(*self)
     }
 }
 
@@ -154,13 +164,13 @@ mod tests {
     #[test]
     fn bit() {
         let u = limb_with_bits_at(&[2, 4, 8, 15]);
-        assert!(!BitOps::bit(&u, 0).to_bool_vartime());
-        assert!(!BitOps::bit(&u, 1).to_bool_vartime());
-        assert!(BitOps::bit(&u, 2).to_bool_vartime());
-        assert!(BitOps::bit(&u, 4).to_bool_vartime());
-        assert!(BitOps::bit(&u, 8).to_bool_vartime());
-        assert!(!BitOps::bit(&u, Limb::BITS).to_bool_vartime());
-        assert!(!BitOps::bit(&u, 300).to_bool_vartime());
+        assert!(!BitOps::bit(&u, 0).to_bool());
+        assert!(!BitOps::bit(&u, 1).to_bool());
+        assert!(BitOps::bit(&u, 2).to_bool());
+        assert!(BitOps::bit(&u, 4).to_bool());
+        assert!(BitOps::bit(&u, 8).to_bool());
+        assert!(!BitOps::bit(&u, Limb::BITS).to_bool());
+        assert!(!BitOps::bit(&u, 300).to_bool());
     }
 
     #[test]

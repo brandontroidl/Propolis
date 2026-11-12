@@ -44,7 +44,18 @@ pub trait BitOps {
     /// Sets the bit at `index` to 0 or 1 depending on the value of `bit_value`.
     fn set_bit(&mut self, index: u32, bit_value: Choice);
 
-    /// Calculate the number of bits required to represent a given number.
+    /// Returns the minimum number of bits required to represent `self`.
+    ///
+    /// Returns zero if `self` is zero.
+    #[must_use]
+    #[allow(deprecated)]
+    fn bit_width(&self) -> u32 {
+        // Preserve overrides in existing implementations of this trait.
+        self.bits()
+    }
+
+    /// Deprecated alias for [`Self::bit_width`].
+    #[deprecated(since = "0.7.11", note = "please use `bit_width` instead")]
     #[must_use]
     fn bits(&self) -> u32 {
         self.bits_precision() - self.leading_zeros()
@@ -69,11 +80,22 @@ pub trait BitOps {
     #[must_use]
     fn bit_vartime(&self, index: u32) -> bool;
 
-    /// Calculate the number of bits required to represent a given number in variable-time with
-    /// respect to `self`.
+    /// Returns the minimum number of bits required to represent `self`, in variable time
+    /// with respect to `self`.
+    ///
+    /// Returns zero if `self` is zero.
+    #[must_use]
+    #[allow(deprecated)]
+    fn bit_width_vartime(&self) -> u32 {
+        // Preserve overrides in existing implementations of this trait.
+        self.bits_vartime()
+    }
+
+    /// Deprecated alias for [`Self::bit_width_vartime`].
+    #[deprecated(since = "0.7.11", note = "please use `bit_width_vartime` instead")]
     #[must_use]
     fn bits_vartime(&self) -> u32 {
-        self.bits()
+        self.bit_width()
     }
 
     /// Sets the bit at `index` to 0 or 1 depending on the value of `bit_value`,
@@ -83,7 +105,7 @@ pub trait BitOps {
     /// Calculate the number of leading zeros in the binary representation of this number.
     #[must_use]
     fn leading_zeros_vartime(&self) -> u32 {
-        self.bits_precision() - self.bits_vartime()
+        self.bits_precision() - self.bit_width_vartime()
     }
 
     /// Calculate the number of trailing zeros in the binary representation of this number in
@@ -199,7 +221,7 @@ pub trait Integer:
     ///
     /// # Returns
     ///
-    /// If odd, returns `Choice::FALSE`. Otherwise, returns `Choice::TRUE`.
+    /// If odd, returns `Choice(1)`. Otherwise, returns `Choice(0)`.
     #[must_use]
     fn is_odd(&self) -> Choice {
         self.as_ref()
@@ -1709,9 +1731,9 @@ pub(crate) mod tests {
         );
 
         // BitOps
-        assert_eq!(zero.bits(), 0);
-        assert_eq!(one.bits(), 1);
-        assert_eq!(one.bits_vartime(), 1);
+        assert_eq!(zero.bit_width(), 0);
+        assert_eq!(one.bit_width(), 1);
+        assert_eq!(one.bit_width_vartime(), 1);
         assert_eq!(one.bits_precision() as usize, one.bytes_precision() * 8);
         assert_eq!(one.bits_precision(), 1 << one.log2_bits());
         // Leading/trailing zeros and ones
@@ -1882,13 +1904,13 @@ pub(crate) mod tests {
 
         // test zero
         let zero = T::MontyForm::zero(&params);
-        assert!(zero.is_zero().to_bool_vartime());
-        assert!(!zero.is_one().to_bool_vartime());
+        assert!(zero.is_zero().to_bool());
+        assert!(!zero.is_one().to_bool());
 
         // test one
         let one = T::MontyForm::one(&params);
-        assert!(!one.is_zero().to_bool_vartime());
-        assert!(one.is_one().to_bool_vartime());
+        assert!(!one.is_zero().to_bool());
+        assert!(one.is_one().to_bool());
 
         // test as_montgomery()
         assert_eq!(zero.as_montgomery(), &T::zero());
@@ -1935,19 +1957,14 @@ pub(crate) mod tests {
         assert_eq!(zero.ct_select(&one, Choice::TRUE), one);
 
         // test Invert
-        assert!(zero.invert().is_none().to_bool_vartime());
-        assert!(zero.invert_vartime().is_none().to_bool_vartime());
-        assert!(
-            one.invert()
-                .expect("inversion error")
-                .is_one()
-                .to_bool_vartime()
-        );
+        assert!(zero.invert().is_none().to_bool());
+        assert!(zero.invert_vartime().is_none().to_bool());
+        assert!(one.invert().expect("inversion error").is_one().to_bool());
         assert!(
             one.invert_vartime()
                 .expect("inversion error")
                 .is_one()
-                .to_bool_vartime()
+                .to_bool()
         );
 
         // test Add, AddAssign

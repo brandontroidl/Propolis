@@ -1,8 +1,8 @@
 //! Wrapper type for non-zero integers.
 
 use crate::{
-    Bounded, Choice, ConstOne, Constants, CtAssign, CtEq, CtOption, CtSelect, Encoding, Int, Limb,
-    Mul, Odd, One, ToUnsigned, Uint, UintRef, Zero,
+    Bounded, Choice, ConstOne, Constants, CtAssign, CtEq, CtOption, CtSelect, Encoding, Int,
+    Integer, Limb, Mul, Odd, One, ToUnsigned, Uint, UintRef, Zero,
 };
 use core::{
     fmt,
@@ -160,7 +160,7 @@ where
 
 impl<T> ConstOne for NonZero<T>
 where
-    T: ConstOne + One,
+    T: ConstOne + Integer,
 {
     const ONE: Self = Self(T::ONE);
 }
@@ -178,7 +178,7 @@ where
 
 impl<T> num_traits::One for NonZero<T>
 where
-    T: One + Mul<T, Output = T>,
+    T: Integer,
 {
     #[inline]
     fn one() -> Self {
@@ -193,7 +193,7 @@ where
 /// Any non-zero integer multiplied by another non-zero integer is definitionally non-zero.
 impl<T> Mul<Self> for NonZero<T>
 where
-    T: Mul<T, Output = T>,
+    T: Integer,
 {
     type Output = Self;
 
@@ -216,7 +216,7 @@ impl NonZero<Limb> {
     #[must_use]
     #[track_caller]
     pub const fn new_unwrap(n: Limb) -> Self {
-        assert!(n.is_nonzero().to_bool_vartime(), "invalid value: zero");
+        assert!(n.is_nonzero().to_bool(), "invalid value: zero");
         Self(n)
     }
 
@@ -266,7 +266,7 @@ impl<const LIMBS: usize> NonZeroUint<LIMBS> {
     #[track_caller]
     #[must_use]
     pub const fn new_unwrap(n: Uint<LIMBS>) -> Self {
-        assert!(n.is_nonzero().to_bool_vartime(), "invalid value: zero");
+        assert!(n.is_nonzero().to_bool(), "invalid value: zero");
         Self(n)
     }
 
@@ -353,7 +353,7 @@ impl<const LIMBS: usize> NonZeroInt<LIMBS> {
     #[must_use]
     #[track_caller]
     pub const fn new_unwrap(n: Int<LIMBS>) -> Self {
-        assert!(n.is_nonzero().to_bool_vartime(), "invalid value: zero");
+        assert!(n.is_nonzero().to_bool(), "invalid value: zero");
         Self(n)
     }
 

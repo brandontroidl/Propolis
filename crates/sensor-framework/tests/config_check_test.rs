@@ -3833,3 +3833,39 @@ fn the_ledger_role_query_is_read_only_and_keeps_the_password_off_the_command_lin
         "the session is not read-only: {log}"
     );
 }
+
+/// A password-free node reaches PostgreSQL over its Unix socket. Both ways of writing that in
+/// `DATABASE_URL` must reach psql as the socket directory: named by `host=`, or percent-encoded
+/// in the host position, which psql was once handed undecoded and looked up as a host name.
+#[test]
+fn a_unix_socket_database_url_reaches_psql_as_the_socket_directory() {
+    for url in [
+        "postgres://propolis@localhost:5433/propolis?host=/run/postgresql",
+        "postgres://propolis@%2Frun%2Fpostgresql:5433/propolis",
+    ] {
+        let fx = Fx::new();
+        fx.set_env_line(
+            "etc/propolis.env",
+            "DATABASE_URL=",
+            Some(&format!("DATABASE_URL={url}")),
+        );
+        fx.write("state/psql_out", "2027-01-01 00:00:00+00\n");
+        let r = fx.run(&["--newest-event", "ssh"]);
+        assert_eq!(r.code, 0, "{url}: {}{}", r.out, r.err);
+        let log = fx.read("state/psql.log");
+        for want in [
+            "PGHOST=/run/postgresql",
+            "PGPORT=5433",
+            "PGUSER=propolis",
+            "PGDATABASE=propolis",
+        ] {
+            assert!(log.lines().any(|l| l == want), "{url}: no {want} in {log}");
+        }
+        // No password in the URL means none is invented for psql.
+        assert!(
+            !log.lines()
+                .any(|l| l.starts_with("PGPASSWORD=") && l != "PGPASSWORD="),
+            "{log}"
+        );
+    }
+}

@@ -972,6 +972,10 @@ ledger_psql() {
         \[*\]*) host="${hostport%%]*}"; host="${host#[}"; q="${hostport#*]}"; port="${q#:}" ;;
         *:*) host="${hostport%%:*}"; port="${hostport##*:}" ;;
     esac
+    # A Unix socket directory in the host position is percent-encoded (postgres://u@%2Frun%2F
+    # postgresql/db), which is how the daemon's parser reads it; undecoded, psql looked the
+    # literal text up as a host name.
+    host="$(pg_urldecode "$host")"
     local sslmode=""
     IFS='&' read -r -a kvs <<<"$query" || true
     for kv in "${kvs[@]}"; do

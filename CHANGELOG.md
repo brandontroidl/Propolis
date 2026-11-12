@@ -13,6 +13,11 @@
   (`propolis migrate`, run by `upgrade.sh` through `/usr/local/sbin/propolis-migrate`) and the
   daemon's role keeps `SELECT` and `INSERT` on the ledger and owns nothing.
   `propolis-migrate --check` reports which state a node is in.
+- **The database roles can authenticate without passwords** where PostgreSQL is on the same
+  host: peer authentication over the Unix socket, with one identity map saying which account may
+  be which role ([procedure](docs/operations/database-roles.md#without-passwords)). Nothing in
+  Propolis had to change for it except `config-check.sh`, which looked a percent-encoded socket
+  directory in `DATABASE_URL`'s host position up as a host name.
 - **`config-check.sh` now warns when the daemon's database role can change the ledger**
   (`ledger-owner`, `ledger-grants`). Every node that has not split its database roles gets the
   `ledger-owner` warning, so a check that exited 0 exits 1 until the roles are split.

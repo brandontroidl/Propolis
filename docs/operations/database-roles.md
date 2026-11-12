@@ -67,7 +67,8 @@ when the daemon starts again.
      /usr/local/bin/propolis migrate --init-roles --owner propolis_owner --runtime propolis
    ```
 
-4. **Give the owner role a way to log in.** With password authentication:
+4. **Give the owner role a way to log in.** With password authentication (or skip this and
+   the password in step 5 and use [peer authentication](#without-passwords)):
 
    ```
    # Example - run as root; psql prompts for the new password.
@@ -125,6 +126,79 @@ psql -c 'CREATE ROLE propolis_owner LOGIN' -c 'CREATE ROLE propolis LOGIN'
 psql -c 'CREATE DATABASE propolis OWNER propolis_owner TEMPLATE template0'
 ```
 
+## Without passwords
+
+On a node whose PostgreSQL is on the same host, neither role needs a password. PostgreSQL's
+`peer` authentication accepts a connection over the Unix socket when the operating-system
+account that opened it is allowed to be the role it asks for, so there is nothing in an env
+file to steal, and a copied `DATABASE_URL` is useless from anywhere else.
+
+Who may be which role is one map:
+
+| OS account | May connect as | Used for |
+|---|---|---|
+| `propolis` (the daemon's unit) | `propolis` | the daemon |
+| `root` | `propolis` | the backup, `config-check.sh`, `propolis-migrate --check` |
+| `root` | `propolis_owner` | `propolis-migrate` |
+
+The daemon's account is not mapped to the owner role, so it cannot connect as it. Every other
+account is refused for both.
+
+1. **`pg_hba.conf`**, above any other `local` line (the first matching line decides):
+
+   ```
+   # Example - PostgreSQL's pg_hba.conf.
+   local   propolis   propolis,propolis_owner   peer map=propolis
+   ```
+
+2. **`pg_ident.conf`**:
+
+   ```
+   # Example - PostgreSQL's pg_ident.conf: map name, OS account, database role.
+   propolis    propolis    propolis
+   propolis    root        propolis
+   propolis    root        propolis_owner
+   ```
+
+3. **Reload PostgreSQL**, then point both URLs at the socket. The role is named in the URL and
+   the socket directory in `host=`; the host name before it is ignored. Use the directory and
+   port your PostgreSQL listens on.
+
+   ```
+   # Example - /etc/propolis/propolis.env
+   DATABASE_URL=postgres://propolis@localhost:5432/propolis?host=/var/run/postgresql
+
+   # Example - /etc/propolis/migrate.env
+   PROPOLIS_MIGRATE_DATABASE_URL=postgres://propolis_owner@localhost:5432/propolis?host=/var/run/postgresql
+   ```
+
+4. **Check as the daemon's own account**, then restart the daemon. The first command is what
+   the daemon will do; the second shows the owner role is out of its reach, and must fail with
+   `Peer authentication failed`.
+
+   ```
+   # Example - run as root.
+   sudo -u propolis env 'DATABASE_URL=postgres://propolis@localhost:5432/propolis?host=/var/run/postgresql' \
+     /usr/local/bin/propolis migrate --check
+   sudo -u propolis env 'DATABASE_URL=postgres://propolis_owner@localhost:5432/propolis?host=/var/run/postgresql' \
+     /usr/local/bin/propolis migrate --check
+   propolis-migrate --check
+   systemctl restart propolis.service
+   ```
+
+5. **Remove the passwords** the roles had, so the old way in is closed:
+
+   ```
+   # Example - run as root.
+   sudo -u postgres psql -c 'ALTER ROLE propolis PASSWORD NULL' -c 'ALTER ROLE propolis_owner PASSWORD NULL'
+   ```
+
+`propolis migrate --init-roles` creates roles without passwords, so a node set up this way from
+the start never has one. The daemon's unit already allows Unix sockets
+(`deploy/propolis.service#RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`). This does not
+apply where PostgreSQL is on another host: there the roles authenticate over the network, with
+a password or a client certificate.
+
 ## Upgrades afterwards
 
 `deploy/upgrade.sh` sees the owner URL and, in place of restarting the daemon, stops it, runs
@@ -158,8 +232,9 @@ Remove `/etc/propolis/migrate.env` so upgrades stop using the owner role.
   credential or change the ledger directly. The control against that is the chain head recorded
   in backups held off the host
   ([backup and restore](backup-and-restore.md#when-the-ledger-does-not-match-a-backup)).
-- **Authentication.** How each role logs in (password, peer, certificate) is set in
-  `pg_hba.conf` and is the operator's choice; this page uses passwords.
+- **Authentication over the network.** [Without passwords](#without-passwords) covers a
+  PostgreSQL on the same host. For one on another host, how each role logs in (password or
+  client certificate) is set in its `pg_hba.conf` and is the operator's choice.
 - **Deleting rows from other tables.** The runtime role needs that for the review queue and
   retention. Only `event` is append-only.
 

@@ -61,6 +61,12 @@ protect the `.env` file's `0600` mode and prefer a dedicated, least-privilege
 database role. Do not use `trust` auth (`host all all all trust`) for a
 network-reachable PostgreSQL.
 
+Where PostgreSQL runs on the same host the URL need not carry a password at all:
+[peer authentication](database-roles.md#without-passwords) over the Unix socket lets the
+daemon's own account connect as its role and refuses every other account. The role that owns
+the schema has a separate URL, `PROPOLIS_MIGRATE_DATABASE_URL` in `/etc/propolis/migrate.env`,
+which no unit loads ([database roles](database-roles.md)).
+
 ### `PROPOLIS_CONSOLE_PASSWORD` (required)
 
 The operator console login password. It is **hashed with Argon2id (default

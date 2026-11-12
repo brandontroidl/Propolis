@@ -428,6 +428,15 @@ echo "ERROR: You need to be root to run this script" >&2; exit 1
         self.exec(
             "stubs/psql",
             r#"d="$STUB_STATE"
+# The ledger-role query has its own answer and log, so the events query's are what they were.
+case "$*" in
+    *relowner*)
+        { echo "ARGV: $*"; env | grep '^PG' | sort; } > "$d/psql_role.log"
+        [ -f "$d/psql_role_rc" ] && exit "$(cat "$d/psql_role_rc")"
+        [ -f "$d/psql_role_out" ] && cat "$d/psql_role_out"
+        exit 0
+        ;;
+esac
 { echo "ARGV: $*"; env | grep '^PG' | sort; } > "$d/psql.log"
 [ -f "$d/psql_rc" ] && exit "$(cat "$d/psql_rc")"
 cat "$d/psql_out"
@@ -586,7 +595,9 @@ fn it_writes_nothing_outside_its_own_temp_directory() {
                 let md = std::fs::symlink_metadata(&p).unwrap();
                 if md.is_dir() {
                     stack.push(p);
-                } else if !p.starts_with(fx.p("state/psql.log")) {
+                } else if !p.starts_with(fx.p("state/psql.log"))
+                    && !p.starts_with(fx.p("state/psql_role.log"))
+                {
                     m.insert(
                         p,
                         (
@@ -2114,6 +2125,7 @@ impl Fx {
             "psql",
             "timedatectl",
             "chmod",
+            "propolis-migrate",
         ] {
             self.exec(&format!("fixstubs/{name}"), &record(name));
         }
@@ -2311,6 +2323,15 @@ type Scenario = (&'static str, fn(&Fx));
 /// One fixture per way the host can be wrong; together they raise every finding id.
 fn fix_scenarios() -> Vec<Scenario> {
     vec![
+        ("the daemon's database role owns the ledger", |fx| {
+            fx.write("state/psql_role_out", "propolis|t|\n");
+        }),
+        (
+            "the daemon's database role holds extra ledger privileges",
+            |fx| {
+                fx.write("state/psql_role_out", "propolis|f|UPDATE DELETE\n");
+            },
+        ),
         ("env files all empty", |fx| {
             for name in ["ssh", "mqtt", "cred", "tftp", "dns", "propolis"] {
                 // Comments only, as a copied example file leaves them.
@@ -3675,4 +3696,140 @@ fn an_env_file_readable_by_other_accounts_is_a_failure_with_the_chmod_that_close
     chmod(&fx, "etc/watch.env", 0o600);
     assert!(mode_findings(&fx).is_empty());
     assert_eq!(fx.run(&[]).code, 0);
+}
+
+// ---- the daemon's database role and the ledger -------------------------------------------------
+
+fn ledger_finding(fx: &Fx) -> Option<serde_json::Value> {
+    fx.json()["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"].as_str().is_some_and(|id| id.starts_with("ledger-")))
+        .cloned()
+}
+
+/// The answer a role-split node gives (`role|controls|privileges`): nothing to report, and the
+/// verdict is what it was without the check.
+#[test]
+fn a_daemon_role_that_can_only_append_to_the_ledger_is_not_a_finding() {
+    let fx = Fx::new();
+    let before = fx.run(&[]).code;
+    fx.write("state/psql_role_out", "propolis|f|\n");
+    assert_eq!(ledger_finding(&fx), None);
+    assert_eq!(fx.run(&[]).code, before);
+    assert!(
+        fx.p("state/psql_role.log").exists(),
+        "the role query was never asked"
+    );
+}
+
+/// A revoke does not bind a table's owner. A daemon connected as the role that owns `event` is
+/// told so, with the page that fixes it as a manual step: there is no command to paste.
+#[test]
+fn a_daemon_role_that_owns_the_ledger_is_a_warning_with_a_manual_step() {
+    let fx = Fx::new();
+    fx.write("state/psql_role_out", "propolis|t|\n");
+    let finding = ledger_finding(&fx).expect("an owning role is reported");
+    assert_eq!(finding["id"], "ledger-owner");
+    assert_eq!(finding["level"], "warn");
+    let message = finding["message"].as_str().unwrap();
+    assert!(message.contains("role propolis"), "{message}");
+    assert!(message.contains("owns the event table"), "{message}");
+    assert!(
+        finding["fix"]
+            .as_str()
+            .unwrap()
+            .contains("docs/operations/database-roles.md"),
+        "{finding}"
+    );
+    let r = fx.run(&[]);
+    assert_eq!(r.code, 1, "{}", r.out);
+    assert!(
+        r.out
+            .lines()
+            .any(|l| l.trim_start().starts_with("do:") && l.contains("database-roles.md")),
+        "the step is printed as do:, not as a command to paste:\n{}",
+        r.out
+    );
+}
+
+/// The roles are split but something granted the daemon's role more than it needs: the owner's
+/// migration resets the grants, and that is a command.
+#[test]
+fn a_daemon_role_holding_extra_ledger_privileges_is_told_to_reset_its_grants() {
+    let fx = Fx::new();
+    fx.write("state/psql_role_out", "propolis|f|UPDATE TRIGGER\n");
+    let finding = ledger_finding(&fx).expect("the extra privileges are reported");
+    assert_eq!(finding["id"], "ledger-grants");
+    assert_eq!(finding["level"], "warn");
+    assert!(
+        finding["message"]
+            .as_str()
+            .unwrap()
+            .contains("holds UPDATE TRIGGER on the event table"),
+        "{finding}"
+    );
+    assert_eq!(finding["fix"], "sudo propolis-migrate");
+}
+
+/// The check is optional like the events query it rides behind: where the database cannot be
+/// asked, or answers with something that is not this query's row, nothing is claimed either way.
+#[test]
+fn the_ledger_role_check_claims_nothing_when_it_cannot_be_answered() {
+    // No event table yet: the query returns no row.
+    let fx = Fx::new();
+    fx.write("state/psql_role_out", "");
+    assert_eq!(ledger_finding(&fx), None);
+
+    // The role query itself fails.
+    let fx = Fx::new();
+    fx.write("state/psql_role_rc", "2");
+    fx.write("state/psql_role_out", "propolis|t|\n");
+    assert_eq!(ledger_finding(&fx), None);
+
+    // An answer that is not a privilege list is not trusted, and never reaches the report.
+    let fx = Fx::new();
+    fx.write("state/psql_role_out", "propolis|t|$(touch /tmp/x); DROP\n");
+    assert_eq!(ledger_finding(&fx), None);
+
+    // The events query could not run: the role query is not attempted.
+    let fx = Fx::new();
+    fx.write("state/psql_rc", "2");
+    fx.write("state/psql_role_out", "propolis|t|\n");
+    assert_eq!(ledger_finding(&fx), None);
+    assert!(!fx.p("state/psql_role.log").exists());
+
+    // --no-events skips every ledger query.
+    let fx = Fx::new();
+    fx.write("state/psql_role_out", "propolis|t|\n");
+    let r = fx.run(&["--no-events"]);
+    assert!(
+        !r.has("ledger-owner") && !r.has("owns the event table"),
+        "{}",
+        r.out
+    );
+    assert!(!fx.p("state/psql_role.log").exists());
+}
+
+/// Like the events query: the URL's password goes to psql in PGPASSWORD, never on its command
+/// line, and the session is read-only.
+#[test]
+fn the_ledger_role_query_is_read_only_and_keeps_the_password_off_the_command_line() {
+    let fx = Fx::new();
+    fx.write("state/psql_role_out", "propolis|f|\n");
+    fx.run(&[]);
+    let log = fx.read("state/psql_role.log");
+    let argv = log.lines().find(|l| l.starts_with("ARGV:")).unwrap();
+    assert!(argv.contains("has_table_privilege"), "{argv}");
+    assert!(!argv.contains("postgres://"), "{argv}");
+    let password = log
+        .lines()
+        .find_map(|l| l.strip_prefix("PGPASSWORD="))
+        .expect("the password travels in the environment");
+    assert!(!password.is_empty() && !argv.contains(password), "{log}");
+    assert!(
+        log.contains("default_transaction_read_only=on"),
+        "the session is not read-only: {log}"
+    );
 }

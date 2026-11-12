@@ -13,6 +13,9 @@
   (`propolis migrate`, run by `upgrade.sh` through `/usr/local/sbin/propolis-migrate`) and the
   daemon's role keeps `SELECT` and `INSERT` on the ledger and owns nothing.
   `propolis-migrate --check` reports which state a node is in.
+- **`config-check.sh` now warns when the daemon's database role can change the ledger**
+  (`ledger-owner`, `ledger-grants`). Every node that has not split its database roles gets the
+  `ledger-owner` warning, so a check that exited 0 exits 1 until the roles are split.
 - **Backups now check the ledger against earlier backups, and can stop.** Each set records the
   ledger's chain head, and each run first looks up the heads earlier sets recorded. After a
   database restore, or a rollback with `--with-database`, the next backup fails until you run

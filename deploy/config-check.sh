@@ -22,7 +22,8 @@
 # the newest event the ledger holds for the sensor. Host-wide: the log rotation timer and its state
 # file, the binaries upgrade.sh installs against the deploy stamp, the watcher's env file, enabled
 # sensor units with no bind configured, unreadable env files, and an env file whose mode lets
-# another account read it.
+# another account read it; and whether the daemon's database role can do more to the event
+# ledger than append to it.
 #
 # NEVER MUTATES. It writes nothing outside a private temp directory it removes, restarts nothing,
 # and changes no firewall rule. Every external tool is optional: a missing one makes its check
@@ -1033,6 +1034,32 @@ run_events() {
     esac
 }
 
+# Whether the role the daemon connects as can do more to the ledger than append to it. The
+# append-only control is a revoke, which does not bind the table's owner: a daemon connected as
+# the role that ran the migrations can grant itself UPDATE and DELETE back or disable the chain
+# trigger (docs/operations/database-roles.md). One row comes back: role|controls|privileges, where
+# controls is t when the role owns `event` or is a superuser and privileges lists what it holds
+# beyond SELECT and INSERT. Asked as the daemon's own role, read-only, through the same connection
+# path as the events query; skipped wherever that query could not run, which is already reported.
+check_ledger_role() {
+    local out role="" controls="" privs=""
+    if [ "$EV_STATE" != ok ]; then
+        return 0
+    fi
+    out="$TMP_DIR/ledger-role.out"
+    ledger_psql "SELECT current_user, (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) OR pg_has_role(current_user, c.relowner, 'USAGE'), concat_ws(' ', CASE WHEN has_table_privilege(c.oid, 'UPDATE') THEN 'UPDATE' END, CASE WHEN has_table_privilege(c.oid, 'DELETE') THEN 'DELETE' END, CASE WHEN has_table_privilege(c.oid, 'TRUNCATE') THEN 'TRUNCATE' END, CASE WHEN has_table_privilege(c.oid, 'TRIGGER') THEN 'TRIGGER' END) FROM pg_class c WHERE c.oid = to_regclass('event')" >"$out" 2>/dev/null || return 0
+    IFS='|' read -r role controls privs <"$out" || true
+    # Only capitals and spaces can be a privilege list; anything else is not this query's answer.
+    case "$privs" in *[!A-Z\ ]*) return 0 ;; esac
+    if [ "$controls" = t ]; then
+        finding warn "ledger" "ledger-owner" "the daemon connects to the database as role $role, which owns the event table (or is a superuser): the ledger's append-only revoke does not bind an owner, so this role can grant itself UPDATE and DELETE or disable the chain trigger" \
+            "split the database roles so an owner role migrates and the daemon's role only appends: docs/operations/database-roles.md" manual
+    elif [ "$controls" = f ] && [ -n "$privs" ]; then
+        finding warn "ledger" "ledger-grants" "the daemon's database role $role holds $privs on the event table; it needs only SELECT and INSERT" \
+            "sudo propolis-migrate"
+    fi
+}
+
 # --newest-event SENSOR: prints when the ledger last received an event from SENSOR (any age) and
 # exits. Read-only, through the same connection path as the report; the target of the events
 # findings' fix line.
@@ -2041,6 +2068,7 @@ load_rotate_size
 load_install_bins
 detect_firewall
 run_events
+check_ledger_role
 
 for ((idx = 0; idx < ROW_COUNT; idx++)); do
     check_listener "$idx"

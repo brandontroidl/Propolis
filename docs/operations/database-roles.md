@@ -102,6 +102,10 @@ when the daemon starts again.
    systemctl start propolis.service
    ```
 
+   `deploy/config-check.sh` reports the same thing among its findings: `ledger-owner` while the
+   daemon's role still owns the ledger, nothing once it does not
+   ([configuration check](service-lifecycle.md#configuration-check)).
+
    Expected output of the check:
 
    ```

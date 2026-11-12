@@ -219,6 +219,14 @@ EVENTS column is keyed by the name the sensor reports in `event.sensor` (`postgr
 read-only query fails; the password is handed to `psql` through its environment, never on a
 command line.
 
+Over the same read-only connection the check asks what the daemon's database role can do to the
+event ledger (`deploy/config-check.sh#check_ledger_role`). A role that owns the `event` table, or
+is a superuser, is a warning (`ledger-owner`): the ledger's append-only revoke does not bind an
+owner, and the step is to [split the database roles](database-roles.md). A role that does not own
+it but holds `UPDATE`, `DELETE`, `TRUNCATE` or `TRIGGER` on it is a warning (`ledger-grants`)
+whose fix is `sudo propolis-migrate`, which resets the grants. A role that can only read and
+append is not reported. The check is skipped wherever the EVENTS query is.
+
 **The dangerous row.** A port that is open in the firewall and held, on a non-loopback
 address, by a process that is not the expected sensor is reported first, as `DANGEROUS`, for
 example a host PostgreSQL listening on `0.0.0.0:5432` while `sensor-cred` is configured for it

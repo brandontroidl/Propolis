@@ -202,6 +202,14 @@ sticky until an explicit delist.
 (`crates/core-scoring/src/scoring/engine.rs#apply_event`). UDP/ICMP and unauthenticated or non-honeypot traffic
 never latch it.
 
+sensor-http sets `authenticated` on a request that matched an attack signature
+(`crates/sensor-http/src/attack.rs#classify`, `metadata.http_attack`), so one such request latches
+confirmed-real for its source and a second established event makes it eligible. That is the
+route by which an HTTP-only attacker reaches the tiered feeds; before it, HTTP traffic could
+reach only the volume path below. Eligibility and a tier also make the address offerable for
+upstream reporting, which like every listing waits for operator approval. Requests that match no
+signature stay unauthenticated and score as before.
+
 ## Recommendation gates
 
 Derived in `derive_projection`, the single source of truth shared by

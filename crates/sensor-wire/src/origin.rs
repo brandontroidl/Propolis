@@ -123,7 +123,9 @@ pub const SENSORS: &[SensorRow] = &[
         sensor: "http",
         signals: &[SIGNAL_HONEYPOT_CONNECTION, SIGNAL_HONEYPOT_COMMAND_EXEC],
         protocols: &[PROTO_TCP],
-        authenticates: false,
+        // Only a request that matched an attack signature (`metadata.http_attack`); a bare
+        // request stays unauthenticated.
+        authenticates: true,
         summarizes: false,
     },
     SensorRow {
@@ -458,7 +460,7 @@ mod tests {
             true,
             false,
         ),
-        ("http", "connection command_exec", "tcp", false, false),
+        ("http", "connection command_exec", "tcp", true, false),
         (
             "ftp",
             "connection login_attempt command_exec malware_upload",
@@ -646,7 +648,7 @@ mod tests {
             }
         }
         let never: Vec<&str> = EXPECTED.iter().filter(|r| !r.3).map(|r| r.0).collect();
-        assert_eq!(never, ["adb", "http", "tftp", "dns", "catchall"]);
+        assert_eq!(never, ["adb", "tftp", "dns", "catchall"]);
     }
 
     #[test]

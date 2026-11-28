@@ -59,7 +59,8 @@ Each log is named after its sensor, as in the shipped configuration, so intake b
 sensor and holds every line to the
 [origin policy](../reference/events-and-signals.md#what-a-log-line-may-claim-the-origin-policy).
 The generator therefore writes only what the named sensor emits (the telemetry signal,
-`honeypot_session_end`, is 2% of the ssh stream; http and adb lines are never authenticated), and
+`honeypot_session_end`, is 2% of the ssh stream; adb lines are never authenticated and http request lines are, since that
+sensor may authenticate a request that matched an attack signature), and
 `--mix` refuses a name that is not a sensor's or whose mix that sensor could not have written
 (`crates/propolis/examples/soak/traffic.rs#mix_refusal`).
 

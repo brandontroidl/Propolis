@@ -70,6 +70,15 @@ sensor can produce, and a line dated more than an hour ahead is refused. What re
   it does not make a sensor's testimony about its own protocol verifiable. One forged summary,
   or a thousand forged TCP lines, still takes an address that never connected past the volume
   threshold.
+- **A compromised sensor-http can now authenticate.** The http row allows `authenticated: true`
+  (a request that matched an attack signature), so a compromised sensor-http can latch
+  confirmed-real, and become eligible for the tiered feeds and upstream reporting, for any address
+  it names, where before it could only add to the volume count. Operator approval still gates every
+  listing and report. In monitor mode the sensor also believes `X-Forwarded-For` from the peers in
+  `PROPOLIS_HTTP_TRUSTED_PROXIES`, so anything that can reach the sensor from a listed address, or
+  the web server's mirror configuration itself, chooses the address recorded; keep the sensor
+  bound to loopback or an internal address
+  ([HTTP monitor](../operations/http-monitor-proxy.md#limits)).
 - **A log that is not bound.** Only a `PROPOLIS_SENSOR_LOGS` name that is a sensor's name or one
   of the five shipped `cred-*` labels binds a log. Under any other name the log may carry any
   known sensor's lines, each held to its own row only, so the writer of that log can speak for

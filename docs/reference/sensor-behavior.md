@@ -1182,7 +1182,14 @@ Impersonates **Ubuntu-packaged nginx 1.18.0** (conventional port 80).
   give an nginx 405 and unknown paths an nginx 404 (`crates/sensor-http/src/handler.rs#build_response`). Static 200s carry
   Last-Modified/ETag/Accept-Ranges and a regenerated `Date` header. Captures
   method, path, query, user-agent, host, and a body preview into one
-  `honeypot_command_exec` (authenticated=false, `crates/sensor-http/src/handler.rs#handle_connection`).
+  `honeypot_command_exec` (`crates/sensor-http/src/handler.rs#handle_connection`). That event is
+  `authenticated=false` unless the request matches an attack signature
+  (`crates/sensor-http/src/attack.rs#classify`): then it is `authenticated=true` and carries
+  `metadata.http_attack`, a list drawn from the classes in
+  `crates/sensor-http/src/attack.rs#CLASSES`. The sensor still answers every request as before and
+  blocks nothing; the flag is what lets the source reach the operator-approved feed. The classes
+  and the optional monitor mode behind an existing web server are in
+  [../operations/http-monitor-proxy.md](../operations/http-monitor-proxy.md).
   Credentials are cut out of `path`, `query` and `body_preview` before they are
   stored: the value of every password-like parameter (url-encoded, JSON at any
   depth, XML and XML-RPC, multipart) becomes `<redacted>` while the parameter names
@@ -2161,8 +2168,8 @@ all covered by the one path every handler writes through.
   the serialized-JSON level.
 - **`authenticated` flag:** `honeypot_connection` and `catchall_probe` are always
   false; ADB, TFTP and DNS events are always false (no auth step); `honeypot_login_attempt` is
-  true; `honeypot_command_exec` reflects session auth state (redis/http false,
-  ssh/telnet true post-login).
+  true; `honeypot_command_exec` reflects session auth state (redis false, ssh/telnet true
+  post-login; http true only on a request that matched an attack signature).
 - **Never-serve-outbound:** FTP RETR→550, FTP PORT/EPRT→502, ADB sync RECV→FAIL,
   SSH `direct-tcpip` refused, catchall/UDP never responds, TFTP RRQ gets one tiny
   error and never any file content, an MQTT PUBLISH is recorded but never delivered,

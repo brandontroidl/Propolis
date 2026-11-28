@@ -1,0 +1,44 @@
+# Mirror an existing nginx site's requests to sensor-http, which records and classifies them.
+# The mirror is a copy: nginx ignores its response, so the sensor is never in the data path and
+# a slow or dead sensor cannot delay or fail a real request. Merge into the existing server block;
+# adjust the two addresses. Read docs/operations/http-monitor-proxy.md first.
+#
+# /etc/propolis/http.env on the sensor host:
+#   PROPOLIS_HTTP_BIND=127.0.0.1:8081
+#   PROPOLIS_HTTP_TRUSTED_PROXIES=127.0.0.1
+
+server {
+    listen 80;
+    listen 443 ssl;
+    server_name example.test;
+
+    # If a CDN or load balancer sits in front of this nginx, $remote_addr is that proxy, not the
+    # client. Restore the client first (ngx_http_realip_module), listing only the proxy's ranges:
+    #   set_real_ip_from 192.0.2.0/24;
+    #   real_ip_header   X-Forwarded-For;
+    #   real_ip_recursive on;
+
+    location / {
+        mirror /_propolis_mirror;
+        mirror_request_body on;
+
+        proxy_pass http://127.0.0.1:8080;   # the existing upstream, unchanged
+    }
+
+    location = /_propolis_mirror {
+        internal;
+
+        proxy_pass http://127.0.0.1:8081$request_uri;   # PROPOLIS_HTTP_BIND
+
+        # One value, not a chain: the sensor takes the rightmost entry that is not a trusted proxy,
+        # and a client-supplied X-Forwarded-For must never be appended to.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Host $host;
+        proxy_pass_request_body on;
+
+        # The sensor answers in a few milliseconds; do not hold a worker for more.
+        proxy_connect_timeout 1s;
+        proxy_send_timeout    2s;
+        proxy_read_timeout    2s;
+    }
+}

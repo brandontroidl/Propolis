@@ -24,6 +24,7 @@ for everything else.
   [health and observability](operations/health-and-observability.md),
   [live watch](operations/live-watch.md),
   [campaigns and indicators](operations/campaigns.md),
+  [HTTP monitor behind an existing web server](operations/http-monitor-proxy.md),
   [retention](operations/retention.md),
   [captured content handling](operations/captured-content-handling.md),
   [database roles](operations/database-roles.md),

@@ -714,7 +714,7 @@ The `<P>` rows above, instantiated per sensor (each name is read literally by th
   `PROPOLIS_HTTP_MAX_DURATION_SECS`, `PROPOLIS_HTTP_MAX_CAPTURED_BYTES`,
   `PROPOLIS_HTTP_MAX_CONCURRENT`, `PROPOLIS_HTTP_LOG_PATH`, `PROPOLIS_HTTP_WAN_MAP`, and the
   HTTPS variables `PROPOLIS_HTTP_TLS_BIND`, `PROPOLIS_HTTP_TLS_CERT`, `PROPOLIS_HTTP_TLS_KEY`
-  (see "HTTP TLS" below).
+  (see "HTTP TLS" below), and `PROPOLIS_HTTP_TRUSTED_PROXIES` (see "HTTP monitor mode" below).
 - redis: `PROPOLIS_REDIS_READ_TIMEOUT_MS`, `PROPOLIS_REDIS_IDLE_TIMEOUT_MS`,
   `PROPOLIS_REDIS_MAX_DURATION_SECS`, `PROPOLIS_REDIS_MAX_CAPTURED_BYTES`,
   `PROPOLIS_REDIS_MAX_CONCURRENT`, `PROPOLIS_REDIS_LOG_PATH`, `PROPOLIS_REDIS_WAN_MAP`, and the
@@ -842,6 +842,19 @@ Sensor-specific extras:
   without a bind load and validate the pair, start no TLS listener, and log one
   warning. Because the fleet inventory derives from the `*_BIND` variables
   (`deploy/listeners-lib.sh#PROPOLIS_HTTP_TLS_BIND`), a TLS listener never starts implicitly.
+
+  HTTP monitor mode (default off; see
+  [the operations page](../operations/http-monitor-proxy.md)):
+
+  | Variable | Default | Meaning |
+  |---|---|---|
+  | `PROPOLIS_HTTP_TRUSTED_PROXIES` | unset (no proxy is trusted) | Comma-separated IP addresses or CIDRs of the peers whose `X-Forwarded-For` names the client. For such a peer the source is the rightmost entry that is not itself listed; for any other peer the header is ignored. |
+
+  A malformed entry, or one wider than a /8 (IPv4) or /16 (IPv6), exits 1 with `refusing to start`
+  before any listener binds (`crates/sensor-http/src/main.rs#parse_trusted_proxies`). From a
+  listed peer a request with no readable client is recorded for nobody
+  (`crates/sensor-http/src/proxy.rs#client_from_xff`). While the list is non-empty the per-source
+  connection cap equals the global cap (`crates/sensor-http/src/lib.rs#per_source_cap`).
 - **redis**: Redis TLS (all three default off; none has a compiled default):
 
   | Variable | Default | Meaning |

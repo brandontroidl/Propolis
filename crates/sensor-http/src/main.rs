@@ -7,6 +7,7 @@ use sensor_framework::session_memory::{self, AccountingAlloc};
 use sensor_framework::{
     ConnectionBounds, Env, EnvError, TlsServer, WanResolver, listener_start_error, shutdown_signal,
 };
+use sensor_http::proxy::TrustedProxies;
 
 /// Every allocation is charged to the session it was made in (`session_memory`).
 #[global_allocator]
@@ -20,6 +21,8 @@ const ENV_IDLE_TIMEOUT_MS: &str = "PROPOLIS_HTTP_IDLE_TIMEOUT_MS";
 const ENV_MAX_DURATION_SECS: &str = "PROPOLIS_HTTP_MAX_DURATION_SECS";
 const ENV_MAX_CAPTURED_BYTES: &str = "PROPOLIS_HTTP_MAX_CAPTURED_BYTES";
 const ENV_MAX_CONCURRENT: &str = "PROPOLIS_HTTP_MAX_CONCURRENT";
+
+const ENV_TRUSTED_PROXIES: &str = "PROPOLIS_HTTP_TRUSTED_PROXIES";
 
 const ENV_TLS_BIND: &str = "PROPOLIS_HTTP_TLS_BIND";
 const ENV_TLS_CERT: &str = "PROPOLIS_HTTP_TLS_CERT";
@@ -39,6 +42,8 @@ struct Config {
     log_path: PathBuf,
     bounds: ConnectionBounds,
     tls: Option<TlsConfig>,
+    /// Peers whose `X-Forwarded-For` names the client (monitor mode). Empty by default.
+    trusted_proxies: TrustedProxies,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,8 +112,25 @@ fn parse_tls(
     }
 }
 
+/// A comma-separated list of addresses or CIDRs. An entry that is malformed, or wider than a /8
+/// (IPv4) or /16 (IPv6), refuses startup: a list that silently trusted too much would let any
+/// client name its own address.
+fn parse_trusted_proxies(raw: Option<&str>) -> Result<TrustedProxies, ConfigError> {
+    match raw {
+        None => Ok(TrustedProxies::none()),
+        Some(raw) => TrustedProxies::parse_list(raw).map_err(|entry| {
+            ConfigError::Env(EnvError::Invalid {
+                var: ENV_TRUSTED_PROXIES.to_string(),
+                value: entry,
+                expected: "a comma-separated list of IP addresses or CIDRs no wider than /8 (IPv4) or /16 (IPv6)",
+            })
+        }),
+    }
+}
+
 fn load_config(env: &Env) -> Result<Config, ConfigError> {
     Ok(Config {
+        trusted_proxies: parse_trusted_proxies(env.string(ENV_TRUSTED_PROXIES)?.as_deref())?,
         bind_addr: env.socket_addr(ENV_BIND)?.ok_or(ConfigError::NoBind)?,
         wan_map: env.wan_map(ENV_WAN_MAP)?,
         log_path: env.path(ENV_LOG_PATH, DEFAULT_LOG_PATH)?,
@@ -180,11 +202,12 @@ async fn main() {
 
     let wan_resolver = Arc::new(WanResolver::new(config.wan_map));
 
-    let (bound, handle) = match sensor_http::start_test_server(
+    let (bound, handle) = match sensor_http::start_server(
         config.bind_addr,
         config.log_path.clone(),
         wan_resolver.clone(),
         config.bounds.clone(),
+        config.trusted_proxies.clone(),
     )
     .await
     {
@@ -199,12 +222,13 @@ async fn main() {
 
     let tls_handle = match tls_server {
         Some((addr, server)) => {
-            match sensor_http::start_test_server_tls(
+            match sensor_http::start_server_tls(
                 addr,
                 config.log_path,
                 wan_resolver,
                 config.bounds,
                 server,
+                config.trusted_proxies,
             )
             .await
             {
@@ -290,6 +314,30 @@ mod tests {
                     Err(ConfigError::Env(EnvError::Invalid { .. }))
                 ),
                 "{var}={bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn trusted_proxies_are_off_by_default_and_a_bad_entry_refuses_startup() {
+        let c = load_config(&Env::from_table(&[BIND])).unwrap();
+        assert!(c.trusted_proxies.is_empty());
+
+        let c = load_config(&Env::from_table(&[
+            BIND,
+            (ENV_TRUSTED_PROXIES, "127.0.0.1, 192.0.2.0/24"),
+        ]))
+        .unwrap();
+        assert!(c.trusted_proxies.contains("192.0.2.9".parse().unwrap()));
+        assert!(!c.trusted_proxies.contains("203.0.113.9".parse().unwrap()));
+
+        for bad in ["nope", "0.0.0.0/0", "127.0.0.1, ::/0"] {
+            assert!(
+                matches!(
+                    load_config(&Env::from_table(&[BIND, (ENV_TRUSTED_PROXIES, bad)])),
+                    Err(ConfigError::Env(EnvError::Invalid { .. }))
+                ),
+                "{bad}"
             );
         }
     }

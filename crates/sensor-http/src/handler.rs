@@ -14,6 +14,7 @@ use sensor_wire::{
     PROTO_TCP, SIGNAL_HONEYPOT_COMMAND_EXEC, SIGNAL_HONEYPOT_CONNECTION, SensorEvent, WIRE_VERSION,
 };
 
+use crate::proxy::TrustedProxies;
 use crate::redact;
 
 const PROTOCOL_LABEL: &str = "http";
@@ -121,6 +122,7 @@ pub async fn handle_connection<S>(
     emitter: Arc<EventEmitter>,
     wan_resolver: Arc<WanResolver>,
     bounds: ConnectionBounds,
+    proxies: Arc<TrustedProxies>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
@@ -129,14 +131,20 @@ pub async fn handle_connection<S>(
         return;
     }
     let norm_peer = normalize_dual_stack(peer_addr);
-    let source_ip: IpAddr = norm_peer.ip();
+    let mut source_ip: IpAddr = norm_peer.ip();
+    // A listed proxy's connection names its client only in `X-Forwarded-For`, which is in the
+    // request: the connection event waits for it, and a request whose client cannot be read is
+    // recorded for nobody (never for the proxy's own address).
+    let via_proxy = proxies.contains(source_ip);
     let wan_ip = local_addr
         .map(normalize_dual_stack)
         .and_then(|local| wan_resolver.resolve(local.ip()));
 
-    let conn_event = connection_event(source_ip, wan_ip, session_id, tls);
-    if emitter.append(&conn_event).await.is_err() {
-        tracing::error!(%peer_addr, "http: failed to append connection event");
+    if !via_proxy {
+        let conn_event = connection_event(source_ip, wan_ip, session_id, tls);
+        if emitter.append(&conn_event).await.is_err() {
+            tracing::error!(%peer_addr, "http: failed to append connection event");
+        }
     }
 
     let mut reader = BoundedReader::new(bounds);
@@ -153,6 +161,21 @@ pub async fn handle_connection<S>(
         ReadOutcome::Closed => return,
     };
     drop(reader);
+
+    if via_proxy {
+        let Some(client) = request
+            .header("x-forwarded-for")
+            .and_then(|value| proxies.client_from_xff(&value))
+        else {
+            tracing::warn!(%peer_addr, "http: trusted proxy sent no readable X-Forwarded-For; request not recorded");
+            return;
+        };
+        source_ip = client;
+        let conn_event = connection_event(source_ip, wan_ip, session_id, tls);
+        if emitter.append(&conn_event).await.is_err() {
+            tracing::error!(%peer_addr, "http: failed to append connection event");
+        }
+    }
 
     {
         // Credentials are cut out before the sanitizer and the caps: every value under a
@@ -243,6 +266,24 @@ pub async fn handle_connection<S>(
             metadata["tls"] = serde_json::Value::Bool(true);
         }
 
+        // Classified on the raw request, before redaction and caps; only the class tags leave.
+        let query_raw = request.query();
+        let head_text = String::from_utf8_lossy(&request.head);
+        let body_text = String::from_utf8_lossy(&request.body);
+        let user_agent_raw = request.header("user-agent");
+        let attack_classes = crate::attack::classify(&crate::attack::RequestView {
+            path: &raw_path,
+            query: query_raw.as_deref(),
+            user_agent: user_agent_raw.as_deref(),
+            head: &head_text,
+            body: &body_text,
+        });
+        drop((query_raw, head_text, body_text, user_agent_raw));
+        let attack = !attack_classes.is_empty();
+        if attack {
+            metadata["http_attack"] = serde_json::json!(attack_classes);
+        }
+
         let event = SensorEvent {
             v: WIRE_VERSION,
             source_ip,
@@ -250,7 +291,9 @@ pub async fn handle_connection<S>(
             sensor: PROTOCOL_LABEL.to_string(),
             signal_type: SIGNAL_HONEYPOT_COMMAND_EXEC.to_string(),
             protocol: PROTO_TCP.to_string(),
-            authenticated: false,
+            // The sensor's claim that this request was an attack, not a bare probe; it is what
+            // lets the source reach the operator-approved blocklist (`sensor_wire::origin`).
+            authenticated: attack,
             observed_at: chrono::Utc::now(),
             metadata,
             sample: None,

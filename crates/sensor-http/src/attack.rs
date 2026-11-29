@@ -192,10 +192,22 @@ fn command_injection(f: &str) -> bool {
     starts.iter().any(|&start| {
         let rest = f[start..].trim_start();
         COMMANDS.iter().any(|cmd| {
-            rest.strip_prefix(cmd)
-                .is_some_and(|after| boundary(after.chars().next()))
+            rest.strip_prefix(cmd).is_some_and(|after| {
+                boundary(after.chars().next()) && argument_like(after.trim_start())
+            })
         })
     })
+}
+
+/// What follows a command word in an attack: nothing, a flag, a path or URL, a variable, a quote
+/// or another shell operator. A plain word ("; id like that") is prose, not a command line.
+fn argument_like(token: &str) -> bool {
+    match token.chars().next() {
+        None => true,
+        Some(c) => {
+            "-/.$'\"|;&)`<>".contains(c) || token.starts_with("http") || token.starts_with("ftp")
+        }
+    }
 }
 
 /// Requests for a specific, known-exploited endpoint or payload shape.
@@ -395,5 +407,71 @@ mod tests {
         assert!(command_injection("a=$(whoami)"));
         assert!(command_injection("a=`uname -a`"));
         assert!(command_injection("a=1|cat /etc/hosts"));
+    }
+
+    /// Ordinary traffic that contains attack-looking words. One false match nominates an innocent
+    /// source for the aggressive tier, so every entry here must stay unmatched.
+    #[test]
+    fn benign_traffic_with_attack_looking_words_matches_nothing() {
+        let browser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36";
+        let paths_and_queries: [(&str, Option<&str>); 22] = [
+            ("/search", Some("q=how+to+select+a+union+rep")),
+            ("/search", Some("q=sleep+tracker+app")),
+            ("/search", Some("q=cat+food+and+dog+food")),
+            ("/search", Some("q=curl+vs+wget+which+is+better")),
+            ("/search", Some("q=bash+scripting+tutorial")),
+            ("/search", Some("q=/etc/hosts+file+explained")),
+            ("/docs/information-architecture", None),
+            (
+                "/blog/the-union-of-two-sets",
+                Some("utm_source=news&utm_medium=email"),
+            ),
+            ("/product/12345", Some("color=black;size=m")),
+            ("/product/12345", Some("ref=a|b&x=1")),
+            ("/wp-content/uploads/2024/05/photo.jpg", None),
+            ("/wp-json/wp/v2/posts", Some("per_page=10&_embed=1")),
+            ("/static/js/app.3f2a.js", None),
+            (
+                "/api/v1/users/42/orders",
+                Some("status=shipped&limit=50&offset=0"),
+            ),
+            (
+                "/callback",
+                Some("code=4%2F0AX4XfWh&state=xyz&scope=email%20profile"),
+            ),
+            (
+                "/redirect",
+                Some("url=https%3A%2F%2Fexample.test%2Fa%3Fb%3D1%26c%3D2"),
+            ),
+            ("/files/report..final.pdf", None),
+            ("/.well-known/acme-challenge/abc123", None),
+            ("/.well-known/security.txt", None),
+            ("/favicon.ico", None),
+            ("/sitemap.xml", None),
+            ("/health", None),
+        ];
+        for (path, query) in paths_and_queries {
+            let mut req = view(path, query);
+            req.user_agent = Some(browser);
+            assert!(classify(&req).is_empty(), "{path} {query:?}");
+        }
+
+        let bodies = [
+            r#"{"query":"select a product","note":"union members only","timeout":"sleep"}"#,
+            "comment=I+think+we+should+curl+up+with+a+good+book%3B+id+like+that",
+            "title=Intro+to+SQL%3A+SELECT+and+JOIN&body=Use+UNION+to+combine+rows",
+            "email=a%40example.test&password=hunter2&remember=1",
+            "name=O%27Brien&city=San+Dimas",
+            "q=cmd+line+tips%3B+sh+is+a+shell",
+        ];
+        for body in bodies {
+            let mut req = view("/submit", None);
+            req.body = body;
+            assert!(classify(&req).is_empty(), "{body}");
+        }
+
+        let mut req = view("/", None);
+        req.head = "GET / HTTP/1.1\r\nHost: example.test\r\nAccept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.8\r\nCookie: a=1; id=2; sh=3\r\nAccept-Language: en-US,en;q=0.9\r\nReferer: https://example.test/search?q=union+select\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:126.0) Gecko/20100101 Firefox/126.0";
+        assert!(classify(&req).is_empty());
     }
 }

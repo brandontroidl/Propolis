@@ -36,7 +36,7 @@ that feed as they do for any other source.
   client is the rightmost `X-Forwarded-For` entry that is not itself a listed proxy. For any other
   peer the header is ignored and the TCP peer is the source.
 - **Fail closed.** From a listed proxy, a request with no `X-Forwarded-For`, an unreadable one, or
-  one naming only proxies is recorded for nobody: no connection event, no request event, one
+  one naming only proxies, or more than one such header line, is recorded for nobody: no connection event, no request event, one
   warning in the sensor's log. The proxy's own address is never scored.
 - The connection event is written after the request is read, since the client is only known then.
 - The per-source connection cap is the global cap while a proxy is listed: every mirrored request
@@ -70,8 +70,8 @@ approval still gates every listing, report and feed entry.
 
 - The monitor sees what the web server forwards to the mirror. Traffic the web server answers
   itself without mirroring (a different `location` with no `mirror`) is not seen.
-- Only the first `X-Forwarded-For` header line is read. The example config sets exactly one value;
-  keep it that way.
+- Exactly one `X-Forwarded-For` header line is accepted from a listed proxy; two or more are
+  treated as unreadable and the request is not recorded. The example config sets exactly one value.
 - The classifier reads at most the 64 KiB of body the sensor captures.
 - A client address from `X-Forwarded-For` is as trustworthy as the proxy that wrote it. Behind a CDN,
   restore the client with `ngx_http_realip_module` from the CDN's ranges only, as the example

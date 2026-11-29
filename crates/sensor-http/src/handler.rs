@@ -163,8 +163,10 @@ pub async fn handle_connection<S>(
     drop(reader);
 
     if via_proxy {
-        let Some(client) = request
-            .header("x-forwarded-for")
+        // Exactly one header line: with two, which one the proxy wrote is not knowable.
+        let Some(client) = (request.header_count("x-forwarded-for") == 1)
+            .then(|| request.header("x-forwarded-for"))
+            .flatten()
             .and_then(|value| proxies.client_from_xff(&value))
         else {
             tracing::warn!(%peer_addr, "http: trusted proxy sent no readable X-Forwarded-For; request not recorded");
@@ -513,6 +515,23 @@ impl HttpRequest {
 
     /// The first header named `name` (ASCII case-insensitive), its value trimmed. A line without
     /// a `:` is skipped, as before.
+    /// How many header lines carry `name`.
+    fn header_count(&self, name: &str) -> usize {
+        let Some(line_end) = find_crlf(&self.head) else {
+            return 0;
+        };
+        crlf_lines(&self.head[line_end + 2..])
+            .take_while(|line| !line.is_empty())
+            .filter(|line| {
+                line.iter().position(|&b| b == b':').is_some_and(|colon| {
+                    String::from_utf8_lossy(&line[..colon])
+                        .trim()
+                        .eq_ignore_ascii_case(name)
+                })
+            })
+            .count()
+    }
+
     fn header(&self, name: &str) -> Option<Cow<'_, str>> {
         let line_end = find_crlf(&self.head)?;
         crlf_lines(&self.head[line_end + 2..])

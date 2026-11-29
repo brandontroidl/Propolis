@@ -156,6 +156,8 @@ async fn a_trusted_proxy_request_without_a_readable_client_records_nothing() {
         "X-Forwarded-For: not-an-ip\r\n",
         "X-Forwarded-For: 127.0.0.1\r\n",
         "X-Forwarded-For: \r\n",
+        // Two lines: the second may be the client's, so neither is believed.
+        "X-Forwarded-For: 198.51.100.1\r\nX-Forwarded-For: 203.0.113.9\r\n",
     ] {
         let srv = Server::start("127.0.0.1").await;
         let events = srv

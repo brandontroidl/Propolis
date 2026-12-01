@@ -3,7 +3,7 @@ title: Compatibility and versioning
 audience: all
 status: current
 owner: maintainer
-applies-to: 0.4.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (untagged; latest tag v0.1.0)
 last-verified: 2026-10-07
 -->
 
@@ -13,18 +13,15 @@ last-verified: 2026-10-07
 
 Propolis uses semantic-versioning-shaped version numbers (`MAJOR.MINOR.PATCH`).
 Every workspace crate pins its own `version` independently; there is no shared
-`[workspace.package]` version key. Twenty-two crates are at `0.4.0`; six are at `0.1.0`
-and have not been bumped yet.
-Pre-1.0, treat minor bumps as potentially breaking.
+`[workspace.package]` version key. All 29 crates are at `1.0.0`.
+From 1.0.0, a breaking change to a documented interface needs a major bump.
 
 ## Current version/tag state
 
-- **Crate version: `0.4.0`** for twenty-two of the 29 workspace crates; `0.1.0` for
-  `collector-wire`, `fleet`, `gateway`, `log-format`, `log-tailer`, `provision-certs` and `shipper`.
-- **Only release tag: `v0.1.0`** (points at commit `e0bfd513`,
-  2026-08-02). There is no `v0.2.0`, `v0.3.0` or `v0.4.0` tag.
-- The `0.4.0` tree is therefore **unreleased/untagged** - roughly three minor
-  bumps of work sit ahead of the tagged release.
+- **Crate version: `1.0.0`** for all 29 workspace crates.
+- **Latest release tag: `v0.1.0`** (points at commit `e0bfd513`,
+  2026-08-02). `v1.0.0` has not been created yet.
+- The `1.0.0` tree is therefore **untagged** until that tag exists.
 - No `rust-version` / MSRV is declared in any crate.
 
 The single source of truth for maturity, implemented-vs-partial status, and the

@@ -3,7 +3,7 @@ title: Maintainer manual
 audience: maintainer
 status: current
 owner: maintainer
-applies-to: 0.4.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (untagged; latest tag v0.1.0)
 last-verified: 2026-10-07
 -->
 
@@ -20,15 +20,14 @@ The version signals diverge across surfaces - read them together:
 
 | Fact | Value |
 |---|---|
-| Crate version | `0.4.0` for twenty-two of the 29 crates, `0.1.0` for the other seven; each crate pins its own (no `[workspace.package]`) |
-| Only release tag | `v0.1.0` (annotated, commit `e0bfd513`, 2026-08-02) |
-| Tags `v0.2.0` / `v0.3.0` / `v0.4.0` | do not exist |
-| `CHANGELOG.md` | a single undated `## Unreleased` section |
+| Crate version | `1.0.0` for all 29 crates; each crate pins its own (no `[workspace.package]`) |
+| Latest release tag | `v0.1.0` (annotated, commit `e0bfd513`, 2026-08-02) |
+| Tag `v1.0.0` | not created yet |
+| `CHANGELOG.md` | a dated `## 1.0.0` section above an empty `## Unreleased` |
 | Post-tag work not in the changelog | the V12 operator console (theme system, evidence drawer, self-hosted fonts) merged at `dbf8c053`, after `v0.1.0` |
 
-So the working tree is **`0.4.0` but untagged**: roughly three unreleased minor
-bumps sit ahead of the tagged release. Describe maturity as source-available,
-actively developed, **one tagged release (`v0.1.0`)**, current tree `0.4.0`
+So the working tree is **`1.0.0` but untagged**. Describe maturity as source-available,
+actively developed, **one tagged release (`v0.1.0`)**, current tree `1.0.0`
 untagged - never certified or production-blessed. Canonical status page:
 [`overview/maturity-and-status`](../overview/maturity-and-status.md).
 

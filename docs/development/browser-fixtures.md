@@ -3,7 +3,7 @@ title: Browser fixtures
 audience: developer
 status: current
 owner: maintainer
-applies-to: 0.4.0 (untagged; no tags in this repository)
+applies-to: 1.0.0 (untagged; latest tag v0.1.0)
 last-verified: 2026-09-28
 -->
 

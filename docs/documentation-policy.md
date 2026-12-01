@@ -3,7 +3,7 @@ title: Documentation policy
 audience: maintainer
 status: current
 owner: maintainer
-applies-to: 0.4.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (untagged; latest tag v0.1.0)
 last-verified: 2026-09-28
 -->
 
@@ -59,7 +59,7 @@ last-verified: <YYYY-MM-DD>
 ```
 
 `applies-to` names the version of the `propolis` crate and the latest tag; every current
-page reads `0.4.0 (untagged; latest tag v0.1.0)`, reflecting the real version state (see
+page reads `1.0.0 (untagged; latest tag v0.1.0)`, reflecting the real version state (see
 [overview/maturity-and-status](overview/maturity-and-status.md)). Historical pages and the
 claim-to-source ledger, a snapshot of one commit, keep the version they were frozen at. `crates/propolis/tests/docs_agreement.rs` fails when a
 current page names any other version.

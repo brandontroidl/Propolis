@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-01
+
+The first release with HTTP attack tagging. Every crate is now `1.0.0`; before this the
+manifests read `0.4.0` or `0.1.0`.
+
 ### Upgrade note
 
 - **Collectors need this release's shipper before their capture counters can be trusted sensor
@@ -359,6 +364,22 @@
   [publishing](docs/operations/routine-procedures.md)).
 
 ### Added
+
+- **`sensor-http` tags attack requests and can sit in front of a real web server** - a request
+  that matches an attack signature is recorded `authenticated: true` with
+  `metadata.http_attack`, so the connection and the request together reach the aggressive tier
+  at once. Operator approval still gates every listing. Two modes use it besides the honeypot
+  persona: a mirror monitor that reads requests copied from an existing server (with
+  `PROPOLIS_HTTP_TRUSTED_PROXIES` so the client behind a proxy or CDN is the one recorded), and
+  an in-path reverse proxy selected by `PROPOLIS_HTTP_UPSTREAM`. The proxy forwards each request
+  to the upstream and presents exactly one product, `nginx` (a configurable `Server` token and
+  nginx's error pages) or `haproxy` (no `Server` header, HAProxy's pages), chosen by
+  `PROPOLIS_HTTP_PROXY_IDENTITY`. It streams bodies, bridges WebSocket upgrades and never
+  blocks a request. It is in the request path, so a stopped sensor is a down site, and it
+  connects out to the upstream. Its TLS fingerprint, header order and parser errors still differ
+  from the real products
+  ([in-path proxy](docs/operations/http-in-path-proxy.md),
+  [monitor](docs/operations/http-monitor-proxy.md)).
 
 - **A control plane's `/metrics` carries each collector's capture counters** - intake stored a
   `sensor_stats` line only when it named the label of the log it came from. A collector's spool

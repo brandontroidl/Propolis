@@ -1553,6 +1553,12 @@ fn unit_install_loop_members(script: &str) -> HashSet<String> {
 /// HTTP client added to an existing one, fails the build rather than quietly breaking the claim
 /// the docs make about all of them. The `review` crate legitimately uses reqwest for vendor
 /// reporting; it is not a sensor and is not walked.
+///
+/// One exemption, named and narrow: `sensor-http` may name `hyper` and nothing else on the list.
+/// Its in-path proxy mode (`PROPOLIS_HTTP_UPSTREAM`) forwards each request to one configured
+/// upstream through hyper's HTTP/1 client, so that sensor does connect out in that mode. The
+/// exemption does not cover any other sensor or any other client crate, and the docs state the
+/// egress ([in-path proxy](../../../docs/operations/http-in-path-proxy.md)).
 #[test]
 fn no_sensor_crate_depends_on_an_http_client() {
     const BANNED: [&str; 7] = [
@@ -1577,6 +1583,9 @@ fn no_sensor_crate_depends_on_an_http_client() {
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", manifest.display()));
         for line in content.lines() {
             let key = line.split(['=', ' ', '.']).next().unwrap_or("").trim();
+            if name == "sensor-http" && key == "hyper" {
+                continue;
+            }
             assert!(
                 !BANNED.contains(&key),
                 "{name}/Cargo.toml names the HTTP client crate `{key}`; sensors must not be \

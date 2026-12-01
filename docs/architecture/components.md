@@ -3,16 +3,15 @@ title: Component inventory
 audience: developer
 status: current
 owner: maintainer
-applies-to: 0.4.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (untagged; latest tag v0.1.0)
 last-verified: 2026-10-07
 -->
 
 # Components
 
 The workspace (`Cargo.toml`, `resolver = "2"`, every crate `edition = "2024"`) has
-**29 member crates** under `crates/`, producing **21 binaries**. Twenty-two crates are at
-version `0.4.0`; the other seven (`collector-wire`, `fleet`, `gateway`, `log-format`,
-`log-tailer`, `provision-certs`, `shipper`) are at `0.1.0`. This page is the canonical
+**29 member crates** under `crates/`, producing **21 binaries**. All 29 crates are at
+version `1.0.0`. This page is the canonical
 owner of the component inventory and the inter-crate dependency graph.
 
 ## Crate inventory

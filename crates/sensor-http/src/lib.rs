@@ -1,5 +1,7 @@
 pub mod attack;
 pub mod crawler;
+pub mod event;
+pub mod forward;
 pub mod handler;
 pub mod proxy;
 pub mod redact;
@@ -13,6 +15,7 @@ use sensor_framework::{
 };
 use tokio::task::JoinHandle;
 
+use forward::ForwardConfig;
 use proxy::TrustedProxies;
 
 /// The pool every HTTP session's heap is charged to (`sensor_framework::session_memory`). The
@@ -39,7 +42,15 @@ pub async fn start_test_server(
     wan_resolver: Arc<WanResolver>,
     bounds: ConnectionBounds,
 ) -> std::io::Result<(SocketAddr, JoinHandle<()>)> {
-    start_server(addr, log_path, wan_resolver, bounds, TrustedProxies::none()).await
+    start_server(
+        addr,
+        log_path,
+        wan_resolver,
+        bounds,
+        TrustedProxies::none(),
+        None,
+    )
+    .await
 }
 
 /// [`start_test_server`] with the proxies whose `X-Forwarded-For` names the client.
@@ -49,11 +60,13 @@ pub async fn start_server(
     wan_resolver: Arc<WanResolver>,
     bounds: ConnectionBounds,
     proxies: TrustedProxies,
+    forward: Option<ForwardConfig>,
 ) -> std::io::Result<(SocketAddr, JoinHandle<()>)> {
     let emitter = Arc::new(EventEmitter::new(log_path));
 
     let cap = per_source_cap(&bounds, &proxies);
     let proxies = Arc::new(proxies);
+    let forward = forward.map(Arc::new);
     run_tcp_listener(
         addr,
         bounds.clone(),
@@ -64,9 +77,10 @@ pub async fn start_server(
             let wan_resolver = wan_resolver.clone();
             let bounds = bounds.clone();
             let proxies = proxies.clone();
+            let forward = forward.clone();
             // What the session allocates is its own (`session_memory`).
             sensor_framework::session_memory::scope(async move {
-                handler::handle_connection(
+                dispatch(
                     stream,
                     peer,
                     local_addr,
@@ -76,6 +90,7 @@ pub async fn start_server(
                     wan_resolver,
                     bounds,
                     proxies,
+                    forward,
                 )
                 .await;
             })
@@ -101,6 +116,7 @@ pub async fn start_test_server_tls(
         bounds,
         tls,
         TrustedProxies::none(),
+        None,
     )
     .await
 }
@@ -113,11 +129,13 @@ pub async fn start_server_tls(
     bounds: ConnectionBounds,
     tls: TlsServer,
     proxies: TrustedProxies,
+    forward: Option<ForwardConfig>,
 ) -> std::io::Result<(SocketAddr, JoinHandle<()>)> {
     let emitter = Arc::new(EventEmitter::new(log_path));
 
     let cap = per_source_cap(&bounds, &proxies);
     let proxies = Arc::new(proxies);
+    let forward = forward.map(Arc::new);
     run_tls_listener(
         addr,
         bounds.clone(),
@@ -128,8 +146,9 @@ pub async fn start_server_tls(
             let wan_resolver = wan_resolver.clone();
             let bounds = bounds.clone();
             let proxies = proxies.clone();
+            let forward = forward.clone();
             sensor_framework::session_memory::scope(async move {
-                handler::handle_connection(
+                dispatch(
                     stream,
                     peer,
                     local_addr,
@@ -139,10 +158,60 @@ pub async fn start_server_tls(
                     wan_resolver,
                     bounds,
                     proxies,
+                    forward,
                 )
                 .await;
             })
         },
     )
     .await
+}
+
+/// One connection: the honeypot persona, or the in-path proxy when an upstream is configured.
+#[allow(clippy::too_many_arguments)]
+async fn dispatch<S>(
+    stream: S,
+    peer: SocketAddr,
+    local_addr: Option<SocketAddr>,
+    tls: bool,
+    session_id: sensor_framework::Uuid,
+    emitter: Arc<EventEmitter>,
+    wan_resolver: Arc<WanResolver>,
+    bounds: ConnectionBounds,
+    proxies: Arc<TrustedProxies>,
+    forward: Option<Arc<ForwardConfig>>,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    match forward {
+        Some(forward) => {
+            forward::handle_connection(
+                stream,
+                peer,
+                local_addr,
+                tls,
+                session_id,
+                emitter,
+                wan_resolver,
+                bounds,
+                proxies,
+                forward,
+            )
+            .await
+        }
+        None => {
+            handler::handle_connection(
+                stream,
+                peer,
+                local_addr,
+                tls,
+                session_id,
+                emitter,
+                wan_resolver,
+                bounds,
+                proxies,
+            )
+            .await
+        }
+    }
 }

@@ -79,6 +79,12 @@ sensor can produce, and a line dated more than an hour ahead is refused. What re
   the web server's mirror configuration itself, chooses the address recorded; keep the sensor
   bound to loopback or an internal address
   ([HTTP monitor](../operations/http-monitor-proxy.md#limits)).
+- **In-path proxy mode widens what sensor-http is.** With `PROPOLIS_HTTP_UPSTREAM` set, the sensor
+  forwards untrusted requests to a real server and connects out to it, which no other mode does; it
+  is also a single point of failure for the site, and a vulnerable-looking `Server` banner invites
+  CVE-targeted attacks at the real site behind it. Requests are forwarded, never blocked. The
+  remaining ways the proxy can be told from the product it imitates are listed in
+  [the in-path proxy page](../operations/http-in-path-proxy.md#what-still-gives-it-away).
 - **A log that is not bound.** Only a `PROPOLIS_SENSOR_LOGS` name that is a sensor's name or one
   of the five shipped `cred-*` labels binds a log. Under any other name the log may carry any
   known sensor's lines, each held to its own row only, so the writer of that log can speak for

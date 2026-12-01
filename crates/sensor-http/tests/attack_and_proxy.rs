@@ -42,6 +42,7 @@ impl Server {
             Arc::new(WanResolver::new(HashMap::new())),
             bounds(),
             TrustedProxies::parse_list(trusted).unwrap(),
+            None,
         )
         .await
         .unwrap();

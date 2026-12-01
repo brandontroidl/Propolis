@@ -7,6 +7,7 @@ use sensor_framework::session_memory::{self, AccountingAlloc};
 use sensor_framework::{
     ConnectionBounds, Env, EnvError, TlsServer, WanResolver, listener_start_error, shutdown_signal,
 };
+use sensor_http::forward::{DEFAULT_SERVER_TOKEN, ForwardConfig, Identity, valid_server_token};
 use sensor_http::proxy::TrustedProxies;
 
 /// Every allocation is charged to the session it was made in (`session_memory`).
@@ -24,6 +25,12 @@ const ENV_MAX_CONCURRENT: &str = "PROPOLIS_HTTP_MAX_CONCURRENT";
 
 const ENV_TRUSTED_PROXIES: &str = "PROPOLIS_HTTP_TRUSTED_PROXIES";
 
+const ENV_UPSTREAM: &str = "PROPOLIS_HTTP_UPSTREAM";
+const ENV_PROXY_IDENTITY: &str = "PROPOLIS_HTTP_PROXY_IDENTITY";
+const ENV_PROXY_SERVER_TOKEN: &str = "PROPOLIS_HTTP_PROXY_SERVER_TOKEN";
+const ENV_UPSTREAM_CONNECT_TIMEOUT_MS: &str = "PROPOLIS_HTTP_UPSTREAM_CONNECT_TIMEOUT_MS";
+const ENV_UPSTREAM_RESPONSE_TIMEOUT_MS: &str = "PROPOLIS_HTTP_UPSTREAM_RESPONSE_TIMEOUT_MS";
+
 const ENV_TLS_BIND: &str = "PROPOLIS_HTTP_TLS_BIND";
 const ENV_TLS_CERT: &str = "PROPOLIS_HTTP_TLS_CERT";
 const ENV_TLS_KEY: &str = "PROPOLIS_HTTP_TLS_KEY";
@@ -34,6 +41,11 @@ const DEFAULT_IDLE_TIMEOUT_MS: u64 = 60_000;
 const DEFAULT_MAX_DURATION_SECS: u64 = 600;
 const DEFAULT_MAX_CAPTURED_BYTES: u64 = 1_000_000;
 const DEFAULT_MAX_CONCURRENT: u32 = 512;
+/// Proxy mode serves real keep-alive and long-lived (WebSocket, download) connections, so the
+/// honeypot's ten-minute cut is too short; an operator-set value still wins.
+const DEFAULT_PROXY_MAX_DURATION_SECS: u64 = 3600;
+const DEFAULT_UPSTREAM_CONNECT_TIMEOUT_MS: u64 = 10_000;
+const DEFAULT_UPSTREAM_RESPONSE_TIMEOUT_MS: u64 = 60_000;
 
 #[derive(Debug, Clone)]
 struct Config {
@@ -44,6 +56,8 @@ struct Config {
     tls: Option<TlsConfig>,
     /// Peers whose `X-Forwarded-For` names the client (monitor mode). Empty by default.
     trusted_proxies: TrustedProxies,
+    /// In-path proxy mode; `None` is the honeypot persona.
+    forward: Option<ForwardConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,21 +142,108 @@ fn parse_trusted_proxies(raw: Option<&str>) -> Result<TrustedProxies, ConfigErro
     }
 }
 
+fn invalid(var: &str, value: &str, expected: &'static str) -> ConfigError {
+    ConfigError::Env(EnvError::Invalid {
+        var: var.to_string(),
+        value: value.to_string(),
+        expected,
+    })
+}
+
+/// The in-path proxy settings. Without `PROPOLIS_HTTP_UPSTREAM` the sensor is the honeypot and the
+/// other proxy variables must not be set (a setting that silently does nothing is refused).
+fn parse_forward(
+    env: &Env,
+    own_binds: &[SocketAddr],
+) -> Result<Option<ForwardConfig>, ConfigError> {
+    let Some(upstream) = env.socket_addr(ENV_UPSTREAM)? else {
+        for var in [
+            ENV_PROXY_IDENTITY,
+            ENV_PROXY_SERVER_TOKEN,
+            ENV_UPSTREAM_CONNECT_TIMEOUT_MS,
+            ENV_UPSTREAM_RESPONSE_TIMEOUT_MS,
+        ] {
+            if let Some(value) = env.string(var)? {
+                return Err(invalid(
+                    var,
+                    &value,
+                    "unset unless PROPOLIS_HTTP_UPSTREAM is set",
+                ));
+            }
+        }
+        return Ok(None);
+    };
+    // Forwarding to itself would loop every request until the connection caps are spent.
+    if own_binds.contains(&upstream) {
+        return Err(invalid(
+            ENV_UPSTREAM,
+            &upstream.to_string(),
+            "an address other than this sensor's own listeners",
+        ));
+    }
+    let identity = match env.string(ENV_PROXY_IDENTITY)? {
+        None => Identity::Nginx,
+        Some(raw) => Identity::parse(&raw)
+            .ok_or_else(|| invalid(ENV_PROXY_IDENTITY, &raw, "nginx or haproxy"))?,
+    };
+    let server_token = match env.string(ENV_PROXY_SERVER_TOKEN)? {
+        None => DEFAULT_SERVER_TOKEN.to_string(),
+        Some(token) => {
+            if identity != Identity::Nginx || !valid_server_token(&token) {
+                return Err(invalid(
+                    ENV_PROXY_SERVER_TOKEN,
+                    &token,
+                    "nginx/<version> (printable ASCII, at most 64 bytes), with PROPOLIS_HTTP_PROXY_IDENTITY=nginx",
+                ));
+            }
+            token
+        }
+    };
+    Ok(Some(ForwardConfig {
+        upstream,
+        identity,
+        server_token,
+        connect_timeout: env.duration_ms(
+            ENV_UPSTREAM_CONNECT_TIMEOUT_MS,
+            DEFAULT_UPSTREAM_CONNECT_TIMEOUT_MS,
+        )?,
+        response_timeout: env.duration_ms(
+            ENV_UPSTREAM_RESPONSE_TIMEOUT_MS,
+            DEFAULT_UPSTREAM_RESPONSE_TIMEOUT_MS,
+        )?,
+    }))
+}
+
 fn load_config(env: &Env) -> Result<Config, ConfigError> {
+    let bind_addr = env.socket_addr(ENV_BIND)?.ok_or(ConfigError::NoBind)?;
+    let tls_bind = env.socket_addr(ENV_TLS_BIND)?;
+    let forward = parse_forward(
+        env,
+        &[Some(bind_addr), tls_bind]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
+    )?;
+    let default_duration = if forward.is_some() {
+        DEFAULT_PROXY_MAX_DURATION_SECS
+    } else {
+        DEFAULT_MAX_DURATION_SECS
+    };
     Ok(Config {
+        forward,
         trusted_proxies: parse_trusted_proxies(env.string(ENV_TRUSTED_PROXIES)?.as_deref())?,
-        bind_addr: env.socket_addr(ENV_BIND)?.ok_or(ConfigError::NoBind)?,
+        bind_addr,
         wan_map: env.wan_map(ENV_WAN_MAP)?,
         log_path: env.path(ENV_LOG_PATH, DEFAULT_LOG_PATH)?,
         tls: parse_tls(
-            env.socket_addr(ENV_TLS_BIND)?,
+            tls_bind,
             env.string(ENV_TLS_CERT)?.as_deref(),
             env.string(ENV_TLS_KEY)?.as_deref(),
         )?,
         bounds: ConnectionBounds {
             read_timeout: env.duration_ms(ENV_READ_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS)?,
             idle_timeout: env.duration_ms(ENV_IDLE_TIMEOUT_MS, DEFAULT_IDLE_TIMEOUT_MS)?,
-            max_duration: env.duration_secs(ENV_MAX_DURATION_SECS, DEFAULT_MAX_DURATION_SECS)?,
+            max_duration: env.duration_secs(ENV_MAX_DURATION_SECS, default_duration)?,
             max_captured_bytes: env
                 .positive_u64(ENV_MAX_CAPTURED_BYTES, DEFAULT_MAX_CAPTURED_BYTES)?,
             max_concurrent: env
@@ -208,6 +309,7 @@ async fn main() {
         wan_resolver.clone(),
         config.bounds.clone(),
         config.trusted_proxies.clone(),
+        config.forward.clone(),
     )
     .await
     {
@@ -229,6 +331,7 @@ async fn main() {
                 config.bounds,
                 server,
                 config.trusted_proxies,
+                config.forward,
             )
             .await
             {
@@ -340,6 +443,76 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn proxy_mode_is_off_by_default_and_its_settings_need_an_upstream() {
+        let c = load_config(&Env::from_table(&[BIND])).unwrap();
+        assert!(c.forward.is_none());
+        assert_eq!(c.bounds.max_duration, Duration::from_secs(600));
+        for var in [
+            ENV_PROXY_IDENTITY,
+            ENV_PROXY_SERVER_TOKEN,
+            ENV_UPSTREAM_CONNECT_TIMEOUT_MS,
+        ] {
+            assert!(
+                matches!(
+                    load_config(&Env::from_table(&[BIND, (var, "nginx")])),
+                    Err(ConfigError::Env(EnvError::Invalid { .. }))
+                ),
+                "{var}"
+            );
+        }
+    }
+
+    #[test]
+    fn proxy_mode_defaults_to_nginx_and_a_long_connection_bound() {
+        let c = load_config(&Env::from_table(&[BIND, (ENV_UPSTREAM, "127.0.0.1:8080")])).unwrap();
+        let f = c.forward.unwrap();
+        assert_eq!(f.upstream, "127.0.0.1:8080".parse().unwrap());
+        assert_eq!(f.identity, Identity::Nginx);
+        assert_eq!(f.server_token, DEFAULT_SERVER_TOKEN);
+        assert_eq!(c.bounds.max_duration, Duration::from_secs(3600));
+        let c = load_config(&Env::from_table(&[
+            BIND,
+            (ENV_UPSTREAM, "127.0.0.1:8080"),
+            (ENV_MAX_DURATION_SECS, "90"),
+            (ENV_PROXY_IDENTITY, "haproxy"),
+        ]))
+        .unwrap();
+        assert_eq!(c.bounds.max_duration, Duration::from_secs(90));
+        assert_eq!(c.forward.unwrap().identity, Identity::Haproxy);
+    }
+
+    #[test]
+    fn a_bad_proxy_setting_refuses_startup() {
+        let up = (ENV_UPSTREAM, "127.0.0.1:8080");
+        for extra in [
+            (ENV_PROXY_IDENTITY, "passthrough"),
+            (ENV_PROXY_IDENTITY, "nginx,haproxy"),
+            (ENV_PROXY_SERVER_TOKEN, "Apache/2.4.41"),
+            (ENV_PROXY_SERVER_TOKEN, "nginx/"),
+        ] {
+            assert!(
+                matches!(
+                    load_config(&Env::from_table(&[BIND, up, extra])),
+                    Err(ConfigError::Env(EnvError::Invalid { .. }))
+                ),
+                "{extra:?}"
+            );
+        }
+        // A token belongs to the nginx identity only: HAProxy never shows one.
+        assert!(
+            load_config(&Env::from_table(&[
+                BIND,
+                up,
+                (ENV_PROXY_IDENTITY, "haproxy"),
+                (ENV_PROXY_SERVER_TOKEN, "nginx/1.18.0"),
+            ]))
+            .is_err()
+        );
+        // Forwarding to itself.
+        assert!(load_config(&Env::from_table(&[BIND, (ENV_UPSTREAM, "203.0.113.7:80")])).is_err());
     }
 
     #[test]

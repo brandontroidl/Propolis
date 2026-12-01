@@ -4,6 +4,9 @@
 server mirrors each request to the sensor; the sensor records it, classifies it, and its reply is
 thrown away. A sensor that is slow, down or crashing cannot delay or fail a real request.
 
+To put the sensor in the request path instead (it forwards, so a down sensor is a down site), see
+[the in-path proxy](http-in-path-proxy.md).
+
 This is a monitor feeding the same operator-approved path as every other sensor. Nothing here
 blocks a request. A source that sends attack requests reaches the blocklist feed only after
 operator approval ([scoring and feed](../reference/scoring-and-feed.md)); firewalls then consume

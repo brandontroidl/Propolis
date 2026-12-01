@@ -17,6 +17,12 @@ serde_json = "1.0.151"
 base64 = "0.22.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 tracing = "0.1.44"
+# In-path proxy mode (forward.rs): hyper's HTTP/1 server and client, the same versions the console uses.
+hyper = { version = "1.11.0", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+http-body = "1.1.0"
+http-body-util = "0.1.4"
+bytes = "1.12.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"

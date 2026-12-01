@@ -714,7 +714,7 @@ The `<P>` rows above, instantiated per sensor (each name is read literally by th
   `PROPOLIS_HTTP_MAX_DURATION_SECS`, `PROPOLIS_HTTP_MAX_CAPTURED_BYTES`,
   `PROPOLIS_HTTP_MAX_CONCURRENT`, `PROPOLIS_HTTP_LOG_PATH`, `PROPOLIS_HTTP_WAN_MAP`, and the
   HTTPS variables `PROPOLIS_HTTP_TLS_BIND`, `PROPOLIS_HTTP_TLS_CERT`, `PROPOLIS_HTTP_TLS_KEY`
-  (see "HTTP TLS" below), and `PROPOLIS_HTTP_TRUSTED_PROXIES` (see "HTTP monitor mode" below).
+  (see "HTTP TLS" below), `PROPOLIS_HTTP_TRUSTED_PROXIES` (see "HTTP monitor mode" below), and the in-path proxy variables `PROPOLIS_HTTP_UPSTREAM`, `PROPOLIS_HTTP_PROXY_IDENTITY`, `PROPOLIS_HTTP_PROXY_SERVER_TOKEN`, `PROPOLIS_HTTP_UPSTREAM_CONNECT_TIMEOUT_MS` and `PROPOLIS_HTTP_UPSTREAM_RESPONSE_TIMEOUT_MS` (see "HTTP in-path proxy mode" below).
 - redis: `PROPOLIS_REDIS_READ_TIMEOUT_MS`, `PROPOLIS_REDIS_IDLE_TIMEOUT_MS`,
   `PROPOLIS_REDIS_MAX_DURATION_SECS`, `PROPOLIS_REDIS_MAX_CAPTURED_BYTES`,
   `PROPOLIS_REDIS_MAX_CONCURRENT`, `PROPOLIS_REDIS_LOG_PATH`, `PROPOLIS_REDIS_WAN_MAP`, and the
@@ -855,6 +855,23 @@ Sensor-specific extras:
   listed peer a request with no readable client is recorded for nobody
   (`crates/sensor-http/src/proxy.rs#client_from_xff`). While the list is non-empty the per-source
   connection cap equals the global cap (`crates/sensor-http/src/lib.rs#per_source_cap`).
+
+  HTTP in-path proxy mode (default off, so the honeypot persona answers; see
+  [the operations page](../operations/http-in-path-proxy.md)):
+
+  | Variable | Default | Meaning |
+  |---|---|---|
+  | `PROPOLIS_HTTP_UPSTREAM` | unset (honeypot mode) | `ip:port` of the existing web server. Setting it turns the sensor into a reverse proxy in front of that server. Plain HTTP to the upstream only; no hostname (no DNS lookup). |
+  | `PROPOLIS_HTTP_PROXY_IDENTITY` | `nginx` | `nginx` or `haproxy`. The one product the proxy presents itself as; never both. |
+  | `PROPOLIS_HTTP_PROXY_SERVER_TOKEN` | `nginx/1.18.0 (Ubuntu)` | The `Server` token and error-page footer for the `nginx` identity. Must start with `nginx/`, printable ASCII, at most 64 bytes; refused with `haproxy`. |
+  | `PROPOLIS_HTTP_UPSTREAM_CONNECT_TIMEOUT_MS` | `10000` | Connecting to the upstream; a timeout answers 504. |
+  | `PROPOLIS_HTTP_UPSTREAM_RESPONSE_TIMEOUT_MS` | `60000` | Waiting for the upstream's response head; a timeout answers 504. |
+
+  The four variables after `PROPOLIS_HTTP_UPSTREAM` are refused when it is unset (a setting that
+  does nothing is a mistake), as is an upstream equal to the sensor's own bind
+  (`crates/sensor-http/src/main.rs#parse_forward`). With an upstream set,
+  `PROPOLIS_HTTP_MAX_DURATION_SECS` defaults to `3600` instead of `600`, since real keep-alive,
+  download and WebSocket connections run long; a value set explicitly still wins.
 - **redis**: Redis TLS (all three default off; none has a compiled default):
 
   | Variable | Default | Meaning |

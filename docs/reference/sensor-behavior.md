@@ -1189,7 +1189,11 @@ Impersonates **Ubuntu-packaged nginx 1.18.0** (conventional port 80).
   `crates/sensor-http/src/attack.rs#CLASSES`. The sensor still answers every request as before and
   blocks nothing; the flag is what lets the source reach the operator-approved feed. The classes
   and the optional monitor mode behind an existing web server are in
-  [../operations/http-monitor-proxy.md](../operations/http-monitor-proxy.md).
+  [../operations/http-monitor-proxy.md](../operations/http-monitor-proxy.md). With
+  `PROPOLIS_HTTP_UPSTREAM` set the sensor does not answer at all: it forwards every request to that
+  server, records the same two events, and presents one proxy identity
+  (`crates/sensor-http/src/forward.rs#handle_connection`;
+  [../operations/http-in-path-proxy.md](../operations/http-in-path-proxy.md)).
   Credentials are cut out of `path`, `query` and `body_preview` before they are
   stored: the value of every password-like parameter (url-encoded, JSON at any
   depth, XML and XML-RPC, multipart) becomes `<redacted>` while the parameter names

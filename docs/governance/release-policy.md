@@ -3,7 +3,7 @@ title: Release policy
 audience: maintainer
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-08-26
 -->
 
@@ -17,8 +17,7 @@ mechanics live in
 
 A release is an **annotated git tag** (`vMAJOR.MINOR.PATCH`) on a commit in
 `main`. Tagging is the release act; there is no separate published package.
-The current tree is `1.0.0` but the only tag is `v0.1.0` until `v1.0.0` is
-created - the version and the latest tag differ. See
+The current tree is `1.0.0` and the latest tag is `v1.0.0` (earlier: `v0.1.0`). See
 [compatibility-and-versioning.md](compatibility-and-versioning.md) and
 [../overview/maturity-and-status.md](../overview/maturity-and-status.md).
 

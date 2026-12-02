@@ -3,7 +3,7 @@ title: Operator manual
 audience: operator
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -14,8 +14,8 @@ day to day. It orders the canonical pages into a workflow and links to them; it 
 not restate their values. Each linked page is the single owner of the facts it
 carries.
 
-Propolis is source-available and actively developed, with one tagged release
-(`v0.1.0`); the current tree is `1.0.0`, untagged, and not production-certified. See
+Propolis is source-available and actively developed, with its latest
+release tagged `v1.0.0`; it is not production-certified. See
 [maturity and status](../overview/maturity-and-status.md) before you depend on it.
 
 ## Mental model

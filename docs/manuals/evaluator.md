@@ -3,7 +3,7 @@ title: Evaluator manual
 audience: evaluator
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -35,8 +35,8 @@ Read this before forming an opinion - the version signals diverge and the
 marketing-grade claims are called out where they are not source-evidenced.
 
 - **Source-available and actively developed; not certified or
-  production-blessed.** Crate version is `1.0.0` for all 29 crates, but
-  the only release tag is `v0.1.0` - the current tree is untagged until `v1.0.0` is created.
+  production-blessed.** Crate version is `1.0.0` for all 29 crates, and
+  the latest release tag is `v1.0.0`.
   `CHANGELOG.md` has a dated `## 1.0.0` section. Details, plus which subsystems are substantial vs
   partial/opt-in, and which cited claims (e.g. the "authorized pentest") are
   **not** source-verified: [`../overview/maturity-and-status.md`](../overview/maturity-and-status.md).

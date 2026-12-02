@@ -3,7 +3,7 @@ title: Compatibility and versioning
 audience: all
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -19,9 +19,9 @@ From 1.0.0, a breaking change to a documented interface needs a major bump.
 ## Current version/tag state
 
 - **Crate version: `1.0.0`** for all 29 workspace crates.
-- **Latest release tag: `v0.1.0`** (points at commit `e0bfd513`,
-  2026-08-02). `v1.0.0` has not been created yet.
-- The `1.0.0` tree is therefore **untagged** until that tag exists.
+- **Latest release tag: `v1.0.0`**; the earlier `v0.1.0` points at commit `e0bfd513`
+  (2026-08-02).
+- The `1.0.0` tree is the one `v1.0.0` marks.
 - No `rust-version` / MSRV is declared in any crate.
 
 The single source of truth for maturity, implemented-vs-partial status, and the

@@ -3,7 +3,7 @@ title: Security reviewer manual
 audience: security
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -14,8 +14,8 @@ posture. It orders the canonical pages and links to them; each linked page owns 
 facts. Read the [threat model](../security/threat-model.md) first - it frames
 everything below.
 
-Propolis is source-available and actively developed, one tagged release (`v0.1.0`),
-current tree `1.0.0` untagged, not production-certified. Do not read any control below
+Propolis is source-available and actively developed, latest release `v1.0.0`,
+not production-certified. Do not read any control below
 as a certification. See [maturity and status](../overview/maturity-and-status.md).
 
 ## Threat model in one paragraph

@@ -3,7 +3,7 @@ title: Deployment manual
 audience: deployer
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -14,8 +14,8 @@ to the canonical page that owns its exact commands and values; this manual is th
 sequence and the gates, not a re-listing.
 
 > [!IMPORTANT]
-> Propolis is source-available and actively developed, with one tagged release
-> (`v0.1.0`) and a current tree at `1.0.0` (untagged). It carries **no**
+> Propolis is source-available and actively developed, with its latest
+> release tagged `v1.0.0`. It carries **no**
 > production, security, legal, or regulatory certification. The steps below
 > reduce risk, not assurance - residual risks remain even when every item is
 > done: see

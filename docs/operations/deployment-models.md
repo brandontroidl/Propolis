@@ -3,7 +3,7 @@ title: Deployment models
 audience: deployer
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -106,8 +106,8 @@ installer does not do yet, are in [split deployment](split-deployment.md).
 
 ## Maturity
 
-Source-available and actively developed, with one tagged release (`v0.1.0`); the
-current tree is `1.0.0` and untagged. This is not a production-certified or
+Source-available and actively developed, with its latest release tagged `v1.0.0`.
+This is not a production-certified or
 production-blessed build - see
 [../overview/maturity-and-status.md](../overview/maturity-and-status.md) and
 [../getting-started/production-readiness-checklist.md](../getting-started/production-readiness-checklist.md).

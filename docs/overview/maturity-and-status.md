@@ -3,7 +3,7 @@ title: Maturity and status
 audience: evaluator
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -19,9 +19,8 @@ The version signals diverge across surfaces; read them together, not in isolatio
 
 - **Crate version: `1.0.0`** for all 29 workspace crates. There is no shared
   `[workspace.package]` version key - each crate pins its own, so a bump edits every manifest.
-- **Only one release tag exists: `v0.1.0`** (annotated, at commit `e0bfd513`,
-  dated 2026-08-02). The `v1.0.0` tag has not been created yet, so the `1.0.0` tree is
-  **untagged** until it is.
+- **Release tags: `v1.0.0` (latest) and `v0.1.0`** (annotated, at commit `e0bfd513`,
+  dated 2026-08-02). `v1.0.0` marks the `1.0.0` tree.
 - **`CHANGELOG.md` has a dated `## 1.0.0` section** holding everything since `v0.1.0`, which
   was never partitioned by version, so entries cannot be mapped to `v0.1.0` versus later from
   the changelog alone. See [`../history/changelog.md`](../history/changelog.md).

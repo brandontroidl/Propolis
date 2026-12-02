@@ -3,7 +3,7 @@ title: Console authentication and authorization
 audience: security
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-08-26
 -->
 

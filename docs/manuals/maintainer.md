@@ -3,7 +3,7 @@ title: Maintainer manual
 audience: maintainer
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -21,14 +21,13 @@ The version signals diverge across surfaces - read them together:
 | Fact | Value |
 |---|---|
 | Crate version | `1.0.0` for all 29 crates; each crate pins its own (no `[workspace.package]`) |
-| Latest release tag | `v0.1.0` (annotated, commit `e0bfd513`, 2026-08-02) |
-| Tag `v1.0.0` | not created yet |
+| Latest release tag | `v1.0.0` |
+| Earlier release tag | `v0.1.0` (annotated, commit `e0bfd513`, 2026-08-02) |
 | `CHANGELOG.md` | a dated `## 1.0.0` section above an empty `## Unreleased` |
 | Post-tag work not in the changelog | the V12 operator console (theme system, evidence drawer, self-hosted fonts) merged at `dbf8c053`, after `v0.1.0` |
 
-So the working tree is **`1.0.0` but untagged**. Describe maturity as source-available,
-actively developed, **one tagged release (`v0.1.0`)**, current tree `1.0.0`
-untagged - never certified or production-blessed. Canonical status page:
+So the working tree is **`1.0.0`, tagged `v1.0.0`**. Describe maturity as source-available,
+actively developed, latest release `v1.0.0` - never certified or production-blessed. Canonical status page:
 [`overview/maturity-and-status`](../overview/maturity-and-status.md).
 
 ## Release procedure

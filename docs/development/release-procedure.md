@@ -3,7 +3,7 @@ title: Release procedure
 audience: maintainer
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -19,14 +19,13 @@ observable state and marked `[inferred]` where the mechanism is not documented i
 | Fact | Value | Source |
 |---|---|---|
 | Crate version | `1.0.0` for all 29 crates | each `crates/*/Cargo.toml#version` |
-| Latest release tag | `v0.1.0` ("v0.1.0: initial release") | `git tag` |
-| Tag `v1.0.0` | not created yet | `git tag` |
+| Latest release tag | `v1.0.0` ("v1.0.0: first release with HTTP attack tagging") | `git tag` |
+| Earlier release tag | `v0.1.0` ("v0.1.0: initial release") | `git tag` |
 | `CHANGELOG.md` | a dated `## 1.0.0` section above an empty `## Unreleased` | `CHANGELOG.md` |
 
-So the working tree is **`1.0.0` but untagged**: the manifests and the changelog name the
-release, and the tag is the remaining step ([tag](#4-tag)). Until it exists, describe
-maturity as source-available, actively developed, **one tagged release (`v0.1.0`)**, current
-tree `1.0.0` untagged - not certified or production-blessed. The V12 operator console (theme system, evidence
+So the working tree is **`1.0.0`, tagged `v1.0.0`**: the manifests, the changelog and the
+tag name the same release ([tag](#4-tag)). Describe maturity as source-available, actively
+developed, latest release `v1.0.0` - not certified or production-blessed. The V12 operator console (theme system, evidence
 drawer, self-hosted fonts) merged **after** the `v0.1.0` tag (at `dbf8c053`) and is not
 mentioned in `CHANGELOG.md`.
 

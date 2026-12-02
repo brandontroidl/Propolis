@@ -3,7 +3,7 @@ title: Handoff binder
 audience: all
 status: current
 owner: maintainer
-applies-to: 1.0.0 (untagged; latest tag v0.1.0)
+applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-10-07
 -->
 
@@ -68,7 +68,7 @@ The essentials a new owner needs on day one:
   one PostgreSQL pool) plus twelve attacker-facing sensor processes, each its own
   systemd service and OS user. See [§4](#4-system-architecture).
 - **State of the code:** source-available and actively developed. Crate version
-  is `1.0.0` for all 29 crates, but the **only release tag is `v0.1.0`**; the current tree is untagged.
+  is `1.0.0` for all 29 crates, and the **latest release tag is `v1.0.0`**.
   Not certified or production-blessed. See
   [§3](#3-current-implementation-status).
 - **The safety posture in one line:** *sensors are egress-free by construction;
@@ -142,14 +142,14 @@ Read the version signals together, not in isolation
 | Fact | Value |
 |---|---|
 | Crate version (no `[workspace.package]` key) | `1.0.0` for all 29 crates |
-| Latest release tag | `v0.1.0` (annotated, commit `e0bfd513`, 2026-08-02) |
-| `v1.0.0` tag | not created yet - the `1.0.0` tree is **untagged** |
+| Latest release tag | `v1.0.0` |
+| Earlier release tag | `v0.1.0` (annotated, commit `e0bfd513`, 2026-08-02) |
 | `CHANGELOG.md` | a dated `## 1.0.0` section above an empty `## Unreleased`; earlier work is not version-partitioned |
 | `main` HEAD when last verified (2026-08-26) | `5f2413b7` (volatile - a point-in-time snapshot, not live state) |
 | Rust edition / MSRV | edition 2024; no `rust-version`/MSRV declared |
 
-So the working tree is **`1.0.0`, ahead of the tagged `v0.1.0`**. Describe maturity as *source-available, actively developed, one tagged
-release (`v0.1.0`), current tree `1.0.0` untagged* - never certified or
+So the working tree is **`1.0.0`, tagged `v1.0.0`**. Describe maturity as *source-available, actively developed, latest
+release `v1.0.0`* - never certified or
 production-blessed.
 
 **The V12 operator-console interface** (the theme system, evidence drawer, and

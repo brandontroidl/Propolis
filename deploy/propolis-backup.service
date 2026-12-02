@@ -38,7 +38,10 @@ ProtectHostname=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNamespaces=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
+# No RestrictSUIDSGID, unlike every other unit: with it, GNU tar fails every path of the state
+# archive with "Cannot stat: Function not implemented" (bisected on Ubuntu with systemd-run, one
+# property at a time; this was the only one that mattered). The unit creates no setuid or setgid
+# file: it writes only under /var/backups/propolis and the backup status directory.
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native

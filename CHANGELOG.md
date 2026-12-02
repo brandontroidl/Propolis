@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **The scheduled backup could not archive its state on a systemd host** - under
+  `RestrictSUIDSGID=yes` GNU tar failed every path of the state archive with `Cannot stat: Function
+  not implemented`, so the nightly run failed at the archive step and left only the pre-upgrade set.
+  Bisecting the unit's properties one at a time found that one alone responsible. `propolis-backup`
+  is the only unit without it; the unit creates no setuid file and keeps the rest of its sandbox
+  (`deploy/propolis-backup.service`).
 - **A first backup of a given reason no longer reports a failure it did not have** - with no
   earlier set of its reason to prune, the listing's `grep` exited 1, the process substitution
   inherited the ERR trap, and the run printed `backup failed while pruning old sets before writing`

@@ -145,6 +145,30 @@ fn dns_unit_has_hardening_directives_and_cap_net_bind() {
     );
 }
 
+/// With `RestrictSUIDSGID=yes` GNU tar failed every path of the state archive on a Ubuntu host
+/// ("Cannot stat: Function not implemented"), so the nightly backup could not run. Bisecting the
+/// unit's properties one at a time under `systemd-run` found this one alone responsible. The unit
+/// creates no setuid file, so it is left out here and only here; this keeps it from being added
+/// back as a routine hardening pass without the archive being tried under it first.
+#[test]
+fn the_backup_unit_leaves_out_restrict_suid_sgid_because_it_breaks_the_state_archive() {
+    let unit = deploy_file("propolis-backup.service");
+    assert!(
+        !unit
+            .lines()
+            .any(|l| l.trim_start().starts_with("RestrictSUIDSGID")),
+        "RestrictSUIDSGID makes tar fail to stat the state directories under this unit"
+    );
+    assert!(
+        unit.contains("# No RestrictSUIDSGID"),
+        "the omission must carry its reason in the unit"
+    );
+    assert!(
+        unit.contains("ProtectSystem=strict") && unit.contains("NoNewPrivileges=yes"),
+        "the rest of the sandbox stays"
+    );
+}
+
 /// The DNS sensor reads its DoT cert and key from the root-owned TLS directory, read-only, and
 /// keeps the capability its privileged ports need.
 #[test]

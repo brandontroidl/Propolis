@@ -141,8 +141,12 @@ write_status() {
 # whole (it is renamed into place last), so the newest ones are the good ones to keep.
 prune_sets() {
     local keep="$1" sets=() excess i
+    # grep exits 1 when no set of this reason exists yet (a first run, or the first pre-upgrade).
+    # errtrace makes this process substitution inherit the ERR trap, so without the `|| true` that
+    # exit printed "backup failed while pruning" and wrote a last-failure record from the
+    # subshell on a run that went on to succeed.
     mapfile -t sets < <(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name "*-$REASON" -printf '%f\n' \
-        | grep -E "^[0-9]{8}T[0-9]{6}Z-$REASON\$" | sort)
+        | { grep -E "^[0-9]{8}T[0-9]{6}Z-$REASON\$" || true; } | sort)
     excess=$(( ${#sets[@]} - keep ))
     for (( i = 0; i < excess; i++ )); do
         rm -rf -- "${BACKUP_DIR:?}/${sets[$i]}"

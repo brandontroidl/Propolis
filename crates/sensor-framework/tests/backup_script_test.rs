@@ -831,6 +831,23 @@ fn a_volume_with_room_to_spare_writes_the_set() {
     assert_eq!(fx.sets().len(), 1);
 }
 
+// A first run has no set of its reason to prune. The listing's grep then exits 1, and under
+// `errtrace` the process substitution it runs in inherited the ERR trap: the run succeeded but
+// printed "backup failed while pruning old sets" and wrote a last-failure record from the subshell.
+#[test]
+fn a_first_run_with_no_set_to_prune_reports_no_failure() {
+    let fx = Fixture::new();
+    assert!(fx.sets().is_empty());
+    let output = fx.run(&[], &[]);
+    assert_ok(&output);
+    let stderr = stderr_of(&output);
+    assert!(
+        !stderr.contains("backup failed"),
+        "no spurious failure on a run that wrote its set: {stderr}"
+    );
+    assert_eq!(fx.sets().len(), 1);
+}
+
 // The script cannot import the daemon's default or the guard's reserve, so it carries both and
 // this fails when either source moves.
 #[test]

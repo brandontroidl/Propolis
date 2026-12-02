@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A first backup of a given reason no longer reports a failure it did not have** - with no
+  earlier set of its reason to prune, the listing's `grep` exited 1, the process substitution
+  inherited the ERR trap, and the run printed `backup failed while pruning old sets before writing`
+  and wrote a `last-failure` record although it went on to write its set. The first scheduled run
+  after an upgrade, and the first upgrade on a new box, showed it
+  (`deploy/backup.sh#prune_sets`).
+
 ## 1.0.0 - 2026-12-01
 
 The first release with HTTP attack tagging. Every crate is now `1.0.0`; before this the

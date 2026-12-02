@@ -50,6 +50,7 @@ for everything else.
   [database](reference/database.md),
   [events and signals](reference/events-and-signals.md),
   [ATT&CK tagging](reference/attack-tagging.md),
+  [attacker lifecycle coverage](reference/attacker-lifecycle-coverage.md),
   [sensor behavior](reference/sensor-behavior.md),
   [console routes](reference/console-routes.md),
   [console design system](reference/console-design-system.md),

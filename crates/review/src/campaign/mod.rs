@@ -665,6 +665,11 @@ impl Batch {
             self.scan_window(tx, event).await?;
         }
         match event.signal.as_str() {
+            "honeypot_command_exec" if event.sensor == attack::HTTP_SENSOR => {
+                // A request has no command line; the sensor's own classification is the evidence.
+                let hits = attack::tag_http(&event.metadata);
+                self.tag(tx, event, hits).await?;
+            }
             "honeypot_command_exec" => {
                 if let Some(command) = command_of(&event.metadata) {
                     let shell = attack::is_shell_sensor(&event.sensor);

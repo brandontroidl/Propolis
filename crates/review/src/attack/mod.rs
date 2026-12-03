@@ -27,8 +27,10 @@ use serde_json::Value;
 use sqlx::{PgPool, Row};
 
 use crate::ioc::{self, Indicator};
+pub use rules::{
+    HTTP_SENSOR, MATRIX_VERSION, REDIS_SENSOR, RULES, Rule, SHELL_SENSORS, SQL_SENSORS, Scope,
+};
 use rules::{Input, RedisCommand};
-pub use rules::{MATRIX_VERSION, REDIS_SENSOR, RULES, Rule, SHELL_SENSORS, SQL_SENSORS, Scope};
 
 /// Longest stored matched token, in bytes.
 pub const MAX_MATCHED_BYTES: usize = 256;
@@ -112,6 +114,25 @@ pub fn tag_database_command(sensor: &str, command: &str, metadata: &Value) -> Ve
     } else {
         Vec::new()
     }
+}
+
+/// Tags for a request the http sensor recorded, from the `http_attack` classes in its metadata.
+/// The classifier ran in the sensor on the raw request; only its class tags are in the ledger.
+pub fn tag_http(metadata: &Value) -> Vec<Match> {
+    let classes: Vec<String> = metadata
+        .get("http_attack")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if classes.is_empty() {
+        return Vec::new();
+    }
+    evaluate(Scope::Http, &[Input::HttpAttack(&classes)])
 }
 
 /// Tags for a `honeypot_file_download` event: the URL it resolved, or the command it could not.

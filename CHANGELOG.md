@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **HTTP attacks are tagged with ATT&CK T1190** - the campaign indexer now reads the
+  `http_attack` classes `sensor-http` records and tags a request that matched `path_traversal`,
+  `sql_injection`, `command_injection` or `exploit_probe` with Exploit Public-Facing Application
+  (rule `http-exploit-attempt`). `sensitive_file` and `scanner_ua` stay untagged
+  (`crates/review/src/attack/rules.rs#RULES`, `docs/reference/attack-tagging.md`).
+
 ### Fixed
 
 - **The scheduled backup could not archive its state on a systemd host** - under

@@ -68,6 +68,8 @@ pub enum Input<'a> {
     Signal(&'a str),
     /// An indicator the IOC extraction took from a command, a URL or a captured artifact.
     Indicator(&'a Indicator),
+    /// The class tags `sensor-http` recorded under `metadata.http_attack` for one request.
+    HttpAttack(&'a [String]),
 }
 
 /// Which kind of evidence a rule reads.
@@ -80,6 +82,7 @@ pub enum Scope {
     Upload,
     Signal,
     Indicator,
+    Http,
 }
 
 pub struct Rule {
@@ -98,7 +101,7 @@ pub struct Rule {
 /// attack.mitre.org). v19 moved Impair Defenses (T1562) to T1685 and T1686.
 pub const MATRIX_VERSION: &str = "v19.2";
 
-pub const RULES: [Rule; 28] = [
+pub const RULES: [Rule; 29] = [
     Rule {
         id: "brute-force-signal",
         technique: "T1110",
@@ -323,6 +326,14 @@ pub const RULES: [Rule; 28] = [
         condition: "SLAVEOF or REPLICAOF given a host (not NO ONE)",
         eval: redis_replicaof,
     },
+    Rule {
+        id: "http-exploit-attempt",
+        technique: "T1190",
+        technique_name: "Exploit Public-Facing Application",
+        scope: Scope::Http,
+        condition: "a honeypot_command_exec event on the http sensor whose http_attack classes include path_traversal, sql_injection, command_injection or exploit_probe",
+        eval: http_exploit_attempt,
+    },
 ];
 
 /// Sensors whose commands are Unix shell lines. The ADB sensor's shell is Android's, which the
@@ -337,6 +348,18 @@ pub const SQL_SENSORS: [&str; 3] = ["postgresql", "mysql", "mssql"];
 
 /// The sensor whose commands are Redis commands recorded as structured fields.
 pub const REDIS_SENSOR: &str = "redis";
+
+/// The sensor whose requests carry `metadata.http_attack` class tags.
+pub const HTTP_SENSOR: &str = "http";
+
+/// The `sensor-http` classes that are an attempt to exploit the service. `sensitive_file` (a probe
+/// for a file) and `scanner_ua` (a header the client chooses) are not.
+pub const HTTP_EXPLOIT_CLASSES: [&str; 4] = [
+    "path_traversal",
+    "sql_injection",
+    "command_injection",
+    "exploit_probe",
+];
 
 fn command<'a>(i: &'a Input) -> Option<&'a Simple> {
     match i {
@@ -390,6 +413,16 @@ fn download_command(i: &Input) -> Option<String> {
         "ftpget" if s.operands().len() >= 2 => Some("ftpget".to_string()),
         _ => None,
     }
+}
+
+fn http_exploit_attempt(i: &Input) -> Option<String> {
+    let Input::HttpAttack(classes) = i else {
+        return None;
+    };
+    HTTP_EXPLOIT_CLASSES
+        .iter()
+        .find(|c| classes.iter().any(|k| k == *c))
+        .map(|c| (*c).to_string())
 }
 
 fn upload_sample(i: &Input) -> Option<String> {

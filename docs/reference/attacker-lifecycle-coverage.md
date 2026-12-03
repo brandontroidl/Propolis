@@ -26,17 +26,18 @@ come from `crates/review/src/attack/rules.rs#RULES`.
 
 ## What the tagger covers today
 
-The rule table has 28 rules over 20 technique ids: T1005, T1033, T1037.004, T1053.003,
+The rule table has 29 rules over 21 technique ids: T1005, T1033, T1037.004, T1053.003,
 T1057, T1059, T1059.004, T1070.004, T1082, T1083, T1098, T1098.004, T1105, T1110, T1136,
 T1222.002, T1496.001, T1543.002, T1685 and T1686. It reads commands from the
-shell-and-database sensors, downloads and uploads, and the `ssh_brute_force` signal.
+shell-and-database sensors, downloads and uploads, the `ssh_brute_force` signal and, since
+the `http-exploit-attempt` rule, the HTTP sensor's attack classes.
 
 ## Stage by stage
 
 | Stage | Observed | Inferred | Invisible | Status |
 | --- | --- | --- | --- | --- |
 | Reconnaissance | Connection attempts on every sensor, including the catchall | Sweep and scanner grouping in campaigns | Anything done before the first packet | Covered |
-| Initial access | Credential attempts, authenticated sessions, HTTP requests matching attack signatures | `ssh_brute_force` to T1110; confirmed-real scoring on authenticated TCP honeypot sessions | Exploits against software Propolis does not emulate | Partial: HTTP attacks have no ATT&CK rule |
+| Initial access | Credential attempts, authenticated sessions, HTTP requests matching attack signatures | `ssh_brute_force` to T1110; exploit classes to T1190; confirmed-real scoring on authenticated TCP honeypot sessions | Exploits against software Propolis does not emulate | Covered for HTTP exploit classes (T1190) |
 | Execution | Shell, SQL and Redis commands | T1059, T1059.004 | Anything the fake shell cannot run | Covered for shell and databases |
 | Persistence | Commands that add keys, users, cron entries and units | T1098, T1098.004, T1136, T1053.003, T1543.002, T1037.004 | Persistence that needs a real host | Covered |
 | Privilege escalation | Attempted commands only | None | Whether an escalation would have worked | Weak |
@@ -51,11 +52,11 @@ shell-and-database sensors, downloads and uploads, and the `ssh_brute_force` sig
 
 ## Findings
 
-1. **HTTP attack tags reach no consumer beyond the origin policy.** `metadata.http_attack` is
-   written by `sensor-http` and read by the origin table in
-   `crates/sensor-wire/src/origin.rs#SENSORS`. The ATT&CK rules do not read it, so a web
-   exploit never gets a technique id. T1190 (exploit public-facing application) is the likely
-   candidate `[unverified]`. This is the one gap tied to the HTTP work added in 1.0.0.
+1. **HTTP attack tags were read by no ATT&CK rule; now they are.** `metadata.http_attack` is
+   written by `sensor-http` and used by the origin table
+   (`crates/sensor-wire/src/origin.rs#SENSORS`). The `http-exploit-attempt` rule tags the four
+   exploit classes with T1190; `sensitive_file` and `scanner_ua` are left untagged on purpose
+   (`docs/reference/attack-tagging.md`). Closed in the unreleased tree.
 2. **No lateral-movement evidence exists.** That is a property of a single-host honeypot, not
    a defect, but the lifecycle view should say so rather than imply coverage.
 3. **Credential reuse cannot be correlated.** Passwords are never stored, which is a
@@ -68,12 +69,9 @@ shell-and-database sensors, downloads and uploads, and the `ssh_brute_force` sig
 6. **`honeypot_session_end` is telemetry.** It never scores, so session length does not
    contribute to any lifecycle stage.
 
-## Candidate work, in the order I would take it
+## Candidate work
 
-No domain has been picked yet.
-
-1. Add an ATT&CK rule for `http_attack` classes (finding 1). Smallest change, closes the only
-   gap introduced by 1.0.0.
+1. Done: an ATT&CK rule for `http_attack` classes (finding 1).
 2. Classify HTTP uploads as uploads (finding 5).
 3. Decide whether canary credentials are acceptable under the never-store invariant
    (finding 3).

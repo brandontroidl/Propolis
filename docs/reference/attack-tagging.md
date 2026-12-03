@@ -32,13 +32,16 @@ reads (`crates/review/src/campaign/mod.rs#Batch`):
 | `honeypot_command_exec` on `ssh` or `telnet` (the `command_decoded` text when present) | a shell line, parsed into commands | the command rules, and the indicator rules over the indicators the IOC extraction takes from the line |
 | `honeypot_command_exec` on `postgresql`, `mysql` or `mssql` (the `command` text) | SQL, parsed into statements and tokens | the SQL rules (`sql-*`) |
 | `honeypot_command_exec` on `redis` (the `command`, `param`, `value` and `args` fields) | a structured Redis command | the Redis rules (`redis-*`) |
+| `honeypot_command_exec` on `http` (the `http_attack` classes `sensor-http` recorded) | class tags, not a command line | `http-exploit-attempt` |
 | `honeypot_file_download` on `ssh` or `telnet` | the URL the sensor resolved, or the command it could not | `download-event`, and the indicator rules over the URL |
 | `honeypot_malware_upload` on any sensor but `adb` | the captured sample's SHA-256 | `upload-sample` |
 | any event | its signal type | `brute-force-signal` |
 | a captured text or binary artifact | the indicators the IOC extraction takes from it | the indicator rules, on the sample's campaign |
 
-Other sensors log protocol commands (an SMTP `DATA`, an HTTP request line) in the same event
-shape; those are not shell lines and are not read by the command rules. The `adb` sensor's shell
+Other sensors log protocol commands (an SMTP `DATA`) in the same event shape; those are not shell
+lines and are not read by the command rules. An HTTP request has no command line at all: the
+sensor classifies the raw request and the ledger holds only the class tags, which is all the
+`http-exploit-attempt` rule reads. The `adb` sensor's shell
 is Android's, which the Enterprise matrix does not cover, so its events are not tagged.
 
 **Which database sensors record commands.** Today only `postgresql` (every simple query, as
@@ -116,6 +119,7 @@ and that list disagree on a rule id or its technique.
 | `redis-config-cron` | T1053.003 Scheduled Task/Job: Cron | `CONFIG SET dir` to `/var/spool/cron`, `/etc/cron.d`, `/etc/cron.hourly`, `/etc/cron.daily`, `/etc/cron.weekly` or `/etc/cron.monthly`, or a directory under one | `CONFIG SET dir` |
 | `redis-config-authkeys` | T1098.004 Account Manipulation: SSH Authorized Keys | `CONFIG SET dir` to a directory named `.ssh`, or `CONFIG SET dbfilename` to `authorized_keys` or `authorized_keys2` | `CONFIG SET dir` or `CONFIG SET dbfilename` |
 | `redis-replicaof` | T1105 Ingress Tool Transfer | `SLAVEOF` or `REPLICAOF` given a host (not `NO ONE`): the rogue-master module load, in which the attacker's server sends the payload during replication | `SLAVEOF` or `REPLICAOF` |
+| `http-exploit-attempt` | T1190 Exploit Public-Facing Application | a `honeypot_command_exec` event on `http` whose `http_attack` classes include `path_traversal`, `sql_injection`, `command_injection` or `exploit_probe` | the first of those classes found |
 
 The ids the SQL and Redis rules use were re-checked on 2026-10-10 on attack.mitre.org against the
 release it showed as current, v19.2: T1098 Account Manipulation (Persistence, Privilege
@@ -125,6 +129,11 @@ Information Discovery and T1033 System Owner/User Discovery (Discovery), T1005 D
 System (Collection), and T1105, T1053.003 and T1098.004 as above. The parent technique is used
 for T1098, T1136 and T1059 because none of their sub-techniques is a database account or a
 database-launched command.
+
+T1190 Exploit Public-Facing Application (Initial Access) was added with the HTTP rule on
+2026-12-02. Its name was confirmed on attack.mitre.org's technique page; the page was not
+re-read against release v19.2 specifically, so re-check it with the other ids when the matrix
+releases.
 
 A matched token is attacker data. It is redacted of URL credentials and authorization values,
 sanitized and cut to 256 bytes (`crates/review/src/attack/mod.rs#clean`), and a consumer shows it
@@ -158,6 +167,12 @@ as escaped text, never as a link.
   free-form data, and the Lua body of `EVAL` is not run or classified.
 - **MySQL and SQL Server statements on their own sensors.** Those sensors record no statements
   (see above), so the rules are exercised only through the `postgresql` sensor.
+- **HTTP `sensitive_file` and `scanner_ua`.** A request for `/.env` or `/.git/` is a probe for a
+  file, not an attempt on the service, and the user agent is a header the client chooses. Both
+  stay in `http_attack` and still make the source eligible for the blocklist
+  (`crates/sensor-wire/src/origin.rs#SENSORS`); neither is tagged.
+- **HTTP credential and upload evidence.** The sensor records class tags only, so a login form or
+  an upload posted over HTTP carries no technique.
 - **Obfuscated lines.** A command assembled from base64 or hex, or passed through a variable, is
   tagged only for the parts that appear as words.
 

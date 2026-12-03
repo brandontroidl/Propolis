@@ -696,3 +696,62 @@ async fn tags_read_back_grouped_by_technique_with_the_matrix_version(pool: PgPoo
     );
     assert!(attack::campaign_tags(&pool, &[]).await.unwrap().is_empty());
 }
+
+#[sqlx::test(migrations = false)]
+async fn an_http_exploit_attempt_is_tagged_on_its_session_and_a_bare_probe_is_not(pool: PgPool) {
+    migrate(&pool).await;
+    let attack_session = Uuid::now_v7();
+    let probe_session = Uuid::now_v7();
+    let hit = append(
+        &pool,
+        "192.0.2.40",
+        "http",
+        SignalType::HoneypotCommandExec,
+        t0(),
+        json!({ "method": "GET", "path": "/x", "http_attack": ["scanner_ua", "sql_injection"] }),
+        Some(attack_session),
+    )
+    .await;
+    // A probe for a file and a scanner's user agent say nothing about exploitation.
+    append(
+        &pool,
+        "192.0.2.41",
+        "http",
+        SignalType::HoneypotCommandExec,
+        t0(),
+        json!({ "method": "GET", "path": "/.env", "http_attack": ["sensitive_file", "scanner_ua"] }),
+        Some(probe_session),
+    )
+    .await;
+    // The same field on another sensor is not read.
+    append(
+        &pool,
+        "192.0.2.42",
+        "ssh",
+        SignalType::HoneypotCommandExec,
+        t0(),
+        json!({ "command": "id", "http_attack": ["sql_injection"] }),
+        Some(Uuid::now_v7()),
+    )
+    .await;
+    index_all(&pool).await;
+    let row = sqlx::query(
+        "SELECT technique_id, rule_id, event_id, matched FROM attack_tag \
+         WHERE source_ip = '192.0.2.40'::inet",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row.get::<String, _>("technique_id"), "T1190");
+    assert_eq!(row.get::<String, _>("rule_id"), "http-exploit-attempt");
+    assert_eq!(row.get::<i64, _>("event_id"), hit);
+    assert_eq!(row.get::<String, _>("matched"), "sql_injection");
+    let others: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM attack_tag WHERE source_ip IN ('192.0.2.41'::inet, '192.0.2.42'::inet) \
+         AND rule_id = 'http-exploit-attempt'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(others, 0);
+}

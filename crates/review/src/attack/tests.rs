@@ -21,6 +21,10 @@ fn fired(scope: Scope, sample: &str) -> Vec<&'static str> {
         Scope::Upload => tag_upload(sample),
         Scope::Signal => tag_signal(sample),
         Scope::Indicator => tag_indicators(&ioc::extract_from_command(sample)),
+        // The sample is the comma-separated class list the http sensor records.
+        Scope::Http => tag_http(&serde_json::json!({
+            "http_attack": sample.split(',').collect::<Vec<_>>()
+        })),
     };
     matches.into_iter().map(|m| m.rule).collect()
 }
@@ -314,6 +318,15 @@ const POSITIVE: &[(&str, &[&str])] = &[
             "SLAVEOF 198.51.100.7 6379",
             "replicaof 203.0.113.9 6379",
             "REPLICAOF 198.51.100.7",
+        ],
+    ),
+    (
+        "http-exploit-attempt",
+        &[
+            "path_traversal",
+            "sql_injection,scanner_ua",
+            "sensitive_file,command_injection",
+            "exploit_probe",
         ],
     ),
 ];
@@ -654,6 +667,17 @@ const NEGATIVE: &[(&str, &[&str])] = &[
             "CONFIG SET replicaof x",
         ],
     ),
+    (
+        "http-exploit-attempt",
+        &[
+            "sensitive_file",
+            "scanner_ua",
+            "sensitive_file,scanner_ua",
+            "path_traversal_x",
+            "SQL_INJECTION",
+            "",
+        ],
+    ),
 ];
 
 fn scope_of(rule: &str) -> Scope {
@@ -916,4 +940,22 @@ fn a_matched_token_is_bounded_and_one_line() {
     for m in tag_command(&long) {
         assert!(m.matched.len() <= MAX_MATCHED_BYTES && !m.matched.contains('\n'));
     }
+}
+
+#[test]
+fn an_http_event_without_classes_or_with_a_malformed_field_earns_no_tag() {
+    use serde_json::json;
+    assert!(tag_http(&json!({ "path": "/" })).is_empty());
+    assert!(tag_http(&json!({ "http_attack": [] })).is_empty());
+    assert!(tag_http(&json!({ "http_attack": "sql_injection" })).is_empty());
+    assert!(tag_http(&json!({ "http_attack": [7, null] })).is_empty());
+}
+
+#[test]
+fn the_http_token_is_the_first_exploit_class_in_the_rule_table_order() {
+    let m = tag_http(&serde_json::json!({
+        "http_attack": ["sensitive_file", "exploit_probe", "path_traversal"]
+    }));
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0].matched, "path_traversal");
 }

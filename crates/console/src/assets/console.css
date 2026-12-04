@@ -408,6 +408,10 @@ td.ip a:hover { color: var(--link-hover); }
   table.stack .stack-lead { order: -1; flex: 1 1 auto; min-width: 0; }
   table.stack .stack-end { margin-left: auto; text-align: right; }
   table.stack .stack-full { flex-basis: 100%; }
+  /* A cell that fills a line less room for one end cell, so it always starts the second line
+     whatever the lead's width (a Recent activity row: address and age, then what it did and the
+     count). A percentage basis let a short address pull the activity up beside it. */
+  table.stack .stack-grow { flex: 1 1 calc(100% - 6.5rem); min-width: 0; }
 }
 
 /* -- Session cards (detail page evidence timeline) -- */
@@ -695,10 +699,16 @@ summary.log-summary:hover { background: var(--surface-raised); }
   .band { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 640px) {
-  .topnav { flex-wrap: wrap; gap: 0.75rem; }
   main { padding: 1rem 1rem 2.5rem; }
   .grid-2 { grid-template-columns: 1fr; }
-  .band { grid-template-columns: 1fr; }
+  .band { grid-template-columns: 1fr 1fr; }
+  .band .cell { padding: 0.75rem 0.85rem; }
+  /* The cell that asks for the operator takes the full first line; the four inventory cells pair up
+     beneath it, so the band is three short rows rather than five tall ones. */
+  .band--lead > .cell:first-child { grid-column: 1 / -1; }
+  .band .cell .v { font-size: 1.45rem; }
+  .v--call, .v--alarm { font-size: 1.9rem; }
+  .band .cell .v.value-lg, .value-lg { font-size: 1.1rem; }
   .actions { min-width: 0; }
 }
 
@@ -752,12 +762,21 @@ summary.log-summary:hover { background: var(--surface-raised); }
 .insp { cursor: pointer; }
 
 @media (max-width: 640px) {
-  .topnav nav { flex-wrap: wrap; }
-  /* The right-hand chrome (quick-search, theme switch, uptime/version, sign out) wraps to its own
-     full-width row and the search field spans it, so the masthead never forces horizontal scroll. */
-  .topnav .right { flex-wrap: wrap; margin-left: 0; width: 100%; gap: 0.5rem 1rem; }
-  .nav-search, .nav-search input[type="text"] { width: 100%; }
-  .drawer { width: 100%; }
+  /* A masthead that stays pinned took a fifth of a phone screen on every page, so here it scrolls
+     away with the page. The wordmark and the account chrome share the first line (theme, sign
+     out), the nav links take the rest, and the quick-search field is dropped: the Search tab is
+     the same form's page. Uptime and version are on the footer line below. */
+  .topnav { position: static; flex-wrap: wrap; gap: 0.45rem 0.75rem; padding: 0.6rem 1rem 0.5rem; }
+  .topnav .wordmark { order: 1; }
+  .topnav .right { order: 2; margin-left: auto; gap: 0.75rem; }
+  .topnav nav { order: 3; width: 100%; flex-wrap: wrap; gap: 0.1rem; margin: 0 -0.3rem; }
+  .topnav nav a, .navlike { padding: 0.35rem 0.5rem; font-size: 0.8rem; }
+  .nav-search, .nav-meta { display: none; }
+  /* Closed, the drawer stays inside the viewport and is hidden instead of parked past the right
+     edge: iOS Safari counts a fixed element translated off-screen as page width, which widened the
+     layout and cut the right edge off every panel. */
+  .drawer { width: 100%; transform: none; opacity: 0; visibility: hidden; transition: opacity 0.2s ease, visibility 0s linear 0.2s; }
+  .drawer.open { opacity: 1; visibility: visible; transition-delay: 0s; }
   /* Wide tables scroll within their own panel on narrow screens instead of being clipped, so every
      column stays reachable and the page body never scrolls sideways. */
   .panel { overflow-x: auto; }

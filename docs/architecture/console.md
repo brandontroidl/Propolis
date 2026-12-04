@@ -178,7 +178,11 @@ does not yet mention it (see
   a pending badge, Attackers, Campaigns, Feed, Search, an Operations dropdown to
   Fleet/Logs/Samples/Integrity), a quick-search form, the theme selector, uptime, version,
   and Sign out. An `active_nav` context variable drives the active/`aria-current`
-  state.
+  state. Under 640px the bar scrolls away with the page instead of staying pinned, the wordmark
+  shares a line with the theme selector and Sign out, and the quick-search form, uptime and
+  version are hidden (the Search tab is the same form's page; the footer line shows uptime and
+  version). The closed evidence drawer stays inside the viewport, hidden, rather than parked past
+  the right edge, which iOS Safari counted as page width.
 - **Fonts** are embedded in the binary and served from a public `/assets/fonts/{file}`
   route against a fixed four-name allowlist (unknown name → 404; no filesystem path is
   built, so no traversal). The deployed box makes **no third-party or CDN font

@@ -5,7 +5,7 @@
 <h1 class="visually-hidden">Dashboard</h1>
 {# Status band - the one thing read first. Leads with the question the console exists to answer:
    does anything need me right now? Every cell is backed by data already in this route's context. #}
-<div class="band">
+<div class="band band--lead">
   <div class="cell{% if pending_reviews > 0 %} cell--call{% endif %}">
     <span class="label">Waiting on you</span>
     <div class="v {% if pending_reviews > 0 %}v--call{% else %}v--ok{% endif %}"><a href="/queue">{{ pending_reviews | count }}</a></div>
@@ -111,8 +111,8 @@
       {% for e in recent_events %}
       <tr>
         <td class="seen mono stack-end"{% if e.count > 1 %} title="{{ e.first_at }} to {{ e.last_at }}"{% endif %}>{{ e.relative_time }}</td>
-        <td>{{ e.activity }}</td>
-        <td class="count" data-label="Events">{% if e.count > 1 or e.open_ended %}<span class="run-count">x{{ e.count | count }}{% if e.open_ended %}+{% endif %}</span>{% else %}<span class="faint">1</span>{% endif %}</td>
+        <td class="stack-grow">{{ e.activity }}</td>
+        <td class="count stack-end" data-label="Events">{% if e.count > 1 or e.open_ended %}<span class="run-count">x{{ e.count | count }}{% if e.open_ended %}+{% endif %}</span>{% else %}<span class="faint">1</span>{% endif %}</td>
         <td class="ip stack-lead">{{ m.ip_evidence_link(e.source_ip) }}</td>
       </tr>
       {% endfor %}

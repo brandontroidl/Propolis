@@ -403,7 +403,7 @@ async fn dashboard_shows_recent_activity_and_protocol_distribution(pool: PgPool)
     assert_eq!(response.status(), StatusCode::OK);
     let body = body_text(response).await;
     assert!(
-        body.contains("<td>Cowrie login attempt</td>"),
+        body.contains("<td class=\"stack-grow\">Cowrie login attempt</td>"),
         "recent-activity row missing human-readable activity label: {body}"
     );
     assert!(

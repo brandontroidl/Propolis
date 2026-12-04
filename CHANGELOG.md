@@ -12,6 +12,13 @@
 
 ### Fixed
 
+- **The console's phone layout is compact** - the masthead no longer stays pinned (it took about a
+  fifth of the screen on every page) and drops the quick-search field for the Search tab, the
+  dashboard's status band is a two-column grid with the review count on its own line, a Recent
+  activity row is two lines (address and age, then what it did and the count), the timeline's
+  time labels stay flat, and the closed evidence drawer no longer sits past the right edge, which
+  iOS Safari counted as page width and cut the right side off every panel
+  (`crates/console/src/assets/console.css`).
 - **The scheduled backup could not archive its state on a systemd host** - under
   `RestrictSUIDSGID=yes` GNU tar failed every path of the state archive with `Cannot stat: Function
   not implemented`, so the nightly run failed at the archive step and left only the pre-upgrade set.

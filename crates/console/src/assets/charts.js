@@ -58,7 +58,8 @@ function propolisInitCharts(root) {
         responsive: true,
         maintainAspectRatio: false,
         scales: {
-          x: { grid: { display: false } },
+          // A phone has room for about six time labels laid flat; the default thirteen turn to 45 degrees.
+          x: { grid: { display: false }, ticks: window.matchMedia('(max-width: 640px)').matches ? { maxRotation: 0, autoSkip: true, maxTicksLimit: 6 } : {} },
           y: { beginAtZero: true, ticks: { precision: 0 } },
         },
         plugins: { tooltip: { displayColors: false } },

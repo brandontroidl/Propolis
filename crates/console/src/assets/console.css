@@ -412,6 +412,13 @@ td.ip a:hover { color: var(--link-hover); }
      whatever the lead's width (a Recent activity row: address and age, then what it did and the
      count). A percentage basis let a short address pull the activity up beside it. */
   table.stack .stack-grow { flex: 1 1 calc(100% - 6.5rem); min-width: 0; }
+  /* Key-value tables (a label cell, then a value that may run to a sentence): the label sits above
+     its value, so a long value gets the full width instead of a clipped second column. */
+  table.kv, table.kv > tbody, table.kv > tbody > tr, table.kv > tbody > tr > td { display: block; width: auto; }
+  table.kv > tbody > tr { padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--border); }
+  table.kv > tbody > tr:last-child { border-bottom: none; }
+  table.kv > tbody > tr > td { padding: 0; border: none; white-space: normal; overflow-wrap: anywhere; }
+  table.kv > tbody > tr > td:first-child { margin-bottom: 0.15rem; font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint); }
 }
 
 /* -- Session cards (detail page evidence timeline) -- */

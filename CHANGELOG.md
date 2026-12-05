@@ -19,6 +19,11 @@
   time labels stay flat, and the closed evidence drawer no longer sits past the right edge, which
   iOS Safari counted as page width and cut the right side off every panel
   (`crates/console/src/assets/console.css`).
+- **The evidence panel no longer clips on a phone** - the summary tables put each label above its
+  value, so a long note such as "once approved, in the aggressive file for its TTL" is read in
+  full, and the services, malware and fetched-URL tables become cards, where the URL took a few
+  characters per line and the outcome column was cut off
+  (`crates/console/src/templates/detail.html`, `crates/console/src/assets/console.css`).
 - **The scheduled backup could not archive its state on a systemd host** - under
   `RestrictSUIDSGID=yes` GNU tar failed every path of the state archive with `Cannot stat: Function
   not implemented`, so the nightly run failed at the archive step and left only the pre-upgrade set.

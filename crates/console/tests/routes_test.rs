@@ -4096,7 +4096,8 @@ async fn detail_page_tables_use_compact_class(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::OK);
     let body = body_text(response).await;
     let table_open_count = body.matches("<table").count();
-    let compact_count = body.matches(r#"<table class="table-compact">"#).count();
+    // A compact table may carry a layout modifier (`stack`, `kv`), so match the class prefix.
+    let compact_count = body.matches(r#"<table class="table-compact"#).count();
     // The evidence timeline intentionally uses its own `evidence-table` class rather than
     // `table-compact` (task 3's session-card redesign - `internal/design/11-console-forensics.md`,
     // "Template: session cards"): this fixture's events all carry `session_id = None`

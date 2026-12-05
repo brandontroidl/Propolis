@@ -49,7 +49,7 @@
 
 <div class="panel">
   <div class="panel-head">Recommendations and evidence summary</div>
-  <table class="table-compact">
+  <table class="table-compact kv">
     <tbody>
       <tr><td>Recommended for vendor report</td><td>{{ m.yes_no(recommended_for_vendor) }}</td></tr>
       <tr><td>Recommended for blocklist (live score)</td><td>{{ m.yes_no(recommended_for_blocklist) }}{% if not recommended_for_blocklist %} <span class="dim">- may still be published: a listing runs from when the tier was last earned, not from the live score</span>{% endif %}</td></tr>
@@ -97,7 +97,7 @@
 
 <div class="panel">
   <div class="panel-head">Network profile</div>
-  <table class="table-compact">
+  <table class="table-compact kv">
     <tbody>
       {% if geo %}
       <tr><td>Country</td><td>{% if geo.country %}{{ geo.country }}{% if geo.country_code %} <span class="dim">({{ geo.country_code }})</span>{% endif %}{% elif geo.country_code %}<span class="dim">{{ geo.country_code }}</span>{% else %}<span class="dim">unknown</span>{% endif %}</td></tr>
@@ -125,17 +125,17 @@
 <div class="panel">
   <div class="panel-head">Services probed</div>
   {% if services %}
-  <table class="table-compact">
+  <table class="table-compact stack">
     <thead><tr><th>Service</th><th>Sensor</th><th>Events</th><th>Authenticated</th><th>First seen</th><th>Last seen</th></tr></thead>
     <tbody>
       {% for s in services %}
       <tr>
-        <td>{{ s.service }}</td>
-        <td class="mono dim">{{ s.sensor }}</td>
-        <td class="mono">{{ s.event_count | count }}</td>
-        <td>{{ m.yes_no(s.authenticated) }}</td>
-        <td class="seen">{{ s.first_seen }}</td>
-        <td class="seen">{{ s.last_seen }}</td>
+        <td class="stack-lead">{{ s.service }}</td>
+        <td class="mono dim stack-end">{{ s.sensor }}</td>
+        <td class="mono" data-label="Events">{{ s.event_count | count }}</td>
+        <td data-label="Authenticated">{{ m.yes_no(s.authenticated) }}</td>
+        <td class="seen" data-label="First">{{ s.first_seen }}</td>
+        <td class="seen" data-label="Last">{{ s.last_seen }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -158,19 +158,19 @@
 <div class="panel">
   <div class="panel-head">Malware from this IP <span class="dim">uploaded, or first to report the URL</span></div>
   {% if malware %}
-  <table class="table-compact">
+  <table class="table-compact stack">
     <thead><tr><th>Origin</th><th>File / URL</th><th>Sensor / payload host</th><th>Size</th><th>SHA-256</th><th>Status</th><th>VirusTotal</th><th>Scanned</th></tr></thead>
     <tbody>
       {% for mw in malware %}
       <tr>
-        <td><span class="sev">{% if mw.origin == "uploaded" %}uploaded{% else %}fetched{% endif %}</span></td>
-        <td class="mono wrap-24">{% if mw.url %}{{ mw.url }}{% else %}<span class="dim">(no name)</span>{% endif %}</td>
-        <td class="mono">{{ mw.host }}{% if mw.pinned_ip and mw.pinned_ip != mw.host %} <span class="dim">({{ mw.pinned_ip }})</span>{% endif %}</td>
-        <td class="mono">{% if mw.bytes %}{{ mw.bytes }}{% else %}<span class="dim">-</span>{% endif %}</td>
-        <td>{% if mw.sha256_short %}{{ m.hash_link(mw.sha256) }}{% else %}<span class="dim">-</span>{% endif %}</td>
-        <td>{{ mw.status }}{% if mw.end_reason %} <span class="dim">({{ mw.end_reason }})</span>{% endif %}</td>
-        <td>{{ m.vt_verdict(mw.detected, mw.total, mw.vt_link, mw.sha256_short) }}</td>
-        <td class="seen">{% if mw.analyzed_at %}{{ mw.analyzed_at }}{% else %}<span class="dim">-</span>{% endif %}</td>
+        <td class="stack-end"><span class="sev">{% if mw.origin == "uploaded" %}uploaded{% else %}fetched{% endif %}</span></td>
+        <td class="mono wrap-24 stack-lead">{% if mw.url %}{{ mw.url }}{% else %}<span class="dim">(no name)</span>{% endif %}</td>
+        <td class="mono stack-full" data-label="From">{{ mw.host }}{% if mw.pinned_ip and mw.pinned_ip != mw.host %} <span class="dim">({{ mw.pinned_ip }})</span>{% endif %}</td>
+        <td class="mono" data-label="Size">{% if mw.bytes %}{{ mw.bytes }}{% else %}<span class="dim">-</span>{% endif %}</td>
+        <td data-label="SHA-256">{% if mw.sha256_short %}{{ m.hash_link(mw.sha256) }}{% else %}<span class="dim">-</span>{% endif %}</td>
+        <td data-label="Status">{{ mw.status }}{% if mw.end_reason %} <span class="dim">({{ mw.end_reason }})</span>{% endif %}</td>
+        <td data-label="VirusTotal">{{ m.vt_verdict(mw.detected, mw.total, mw.vt_link, mw.sha256_short) }}</td>
+        <td class="seen" data-label="Scanned">{% if mw.analyzed_at %}{{ mw.analyzed_at }}{% else %}<span class="dim">-</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -189,17 +189,17 @@
 <div class="panel">
   <div class="panel-head">URLs this IP tried to fetch <span class="dim">fetcher outcome</span></div>
   {% if urls %}
-  <table class="table-compact">
+  <table class="table-compact stack">
     <thead><tr><th>URL</th><th>Seen</th><th>Outcome</th><th>Queued by</th><th>Sample</th><th>VirusTotal</th></tr></thead>
     <tbody>
       {% for u in urls %}
       <tr>
-        <td class="mono wrap-24">{{ u.url }}</td>
-        <td class="seen"><span class="run-count">x{{ u.seen_count | count }}</span> <span class="dim">{{ u.first_seen }}{% if u.last_seen != u.first_seen %} to {{ u.last_seen }}{% endif %}</span></td>
-        <td>{{ m.fetch_tag(u.kind, u.outcome) }}</td>
-        <td class="mono">{% if u.first_reporter %}{{ m.ip_evidence_link(u.first_reporter) }} <span class="dim">{{ u.queued_at }}</span>{% elif u.queued_at %}<span class="dim">this address, {{ u.queued_at }}</span>{% else %}<span class="dim">-</span>{% endif %}</td>
-        <td>{% if u.sha256_short %}{{ m.hash_link(u.sha256) }}{% if u.bytes %} <span class="dim">{{ u.bytes }}</span>{% endif %}{% else %}<span class="dim">-</span>{% endif %}</td>
-        <td>{{ m.vt_verdict(u.detected, u.total, u.vt_link, u.sha256_short) }}</td>
+        <td class="mono wrap-24 stack-lead stack-full">{{ u.url }}</td>
+        <td class="seen stack-full" data-label="Seen"><span class="run-count">x{{ u.seen_count | count }}</span> <span class="dim">{{ u.first_seen }}{% if u.last_seen != u.first_seen %} to {{ u.last_seen }}{% endif %}</span></td>
+        <td data-label="Outcome">{{ m.fetch_tag(u.kind, u.outcome) }}</td>
+        <td class="mono stack-full" data-label="Queued by">{% if u.first_reporter %}{{ m.ip_evidence_link(u.first_reporter) }} <span class="dim">{{ u.queued_at }}</span>{% elif u.queued_at %}<span class="dim">this address, {{ u.queued_at }}</span>{% else %}<span class="dim">-</span>{% endif %}</td>
+        <td data-label="Sample">{% if u.sha256_short %}{{ m.hash_link(u.sha256) }}{% if u.bytes %} <span class="dim">{{ u.bytes }}</span>{% endif %}{% else %}<span class="dim">-</span>{% endif %}</td>
+        <td data-label="VirusTotal">{{ m.vt_verdict(u.detected, u.total, u.vt_link, u.sha256_short) }}</td>
       </tr>
       {% endfor %}
     </tbody>

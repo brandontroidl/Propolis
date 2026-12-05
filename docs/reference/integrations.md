@@ -109,9 +109,19 @@ and a vendor enabled with an empty API key is forced disabled, fail-closed
   (`crates/review/src/vendor/dshield.rs#new`); a missing user or key, or a
   response body starting `ERROR`, is a permanent error
   (`crates/review/src/vendor/dshield.rs#submit`).
-  The DShield wire contract is flagged in-code as provisional - the live
-  endpoint 403'd during implementation, and the `"user:key"` single-slot
-  composition is a noted open decision `[inferred]` (`crates/review/src/main.rs#load_config_from_env`).
+  The authentication and request envelope were checked line by line against DShield's own
+  client (`srv/dshield/DShield.py`, `makeauthheader` and `post`) on 2026-12-05: the URL
+  `https://www.dshield.org/submitapi/`, the hash (`HMAC-SHA256`, key `nonce + userid`, message
+  the API key, base64), the `X-ISC-Authorization` and `X-ISC-LogType` headers, and the JSON body
+  with `type`, `logs` and `authheader` all match. Two things do not. That client's type list
+  has no `cowrie` (`email, firewall, sshlogin, telnetlogin, 404report, httprequest,
+  webhoneypot`); `cowrie` comes from Cowrie's own DShield plugin, and whether the server
+  attributes it is unconfirmed. And neither that client nor the server checks credentials in
+  the response: a request signed with a made-up user and key returned `200 OK 290 Bytes
+  received`, the same as a real one. A recorded DShield `success` therefore means "accepted",
+  never "credited to the account"; confirm attribution on the DShield account page. The
+  `"user:key"` single-slot composition is a noted open decision `[inferred]`
+  (`crates/review/src/main.rs#load_config_from_env`).
 - **OTX** (`crates/review/src/vendor/otx.rs#submit`) - pulses are forced
   `public: true` (OTX rejects private). `name = "propolis: {ip} ({timestamp})"`,
   one indicator `{indicator: ip, type, description}` where `type` is `"IPv4"`

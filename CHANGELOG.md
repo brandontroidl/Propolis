@@ -9,6 +9,12 @@
   `sql_injection`, `command_injection` or `exploit_probe` with Exploit Public-Facing Application
   (rule `http-exploit-attempt`). `sensitive_file` and `scanner_ua` stay untagged
   (`crates/review/src/attack/rules.rs#RULES`, `docs/reference/attack-tagging.md`).
+- **DShield `firewall` log.** A DShield report now also sends one `firewall` entry (time,
+  attacker, the node's own address, TCP port reached) when the ledger holds a destination for the
+  address, because the account page showed no received logs after `cowrie`-only submissions that returned `200`.
+  `sport` and `flags` are not recorded and are left out. A failed firewall log does not fail the
+  report (`crates/review/src/vendor/dshield.rs#FirewallEntry`,
+  `crates/review/src/submit.rs#latest_sighting`, `docs/reference/integrations.md`).
 
 ### Fixed
 

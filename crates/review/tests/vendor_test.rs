@@ -28,8 +28,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use review::vendor::{
-    AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, VendorAdapter, VendorError, VendorReport,
-    build_categories, build_dshield_categories, build_otx_categories, disabled_vendor_notice,
+    AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, Sighting, VendorAdapter, VendorError,
+    VendorReport, build_categories, build_dshield_categories, build_otx_categories,
+    disabled_vendor_notice,
 };
 
 // ---------------------------------------------------------------------
@@ -145,6 +146,7 @@ fn report_for(ip: &str, categories: Vec<String>) -> VendorReport {
         categories,
         comment: "repeated ssh login attempts against the honeypot".to_string(),
         evidence_window: (now - Duration::hours(2), now),
+        sighting: None,
     }
 }
 
@@ -559,6 +561,124 @@ async fn dshield_payload_uses_cowrie_schema_fields() {
         log["password"], "",
         "the password field must be present but empty - never a transmitted credential"
     );
+}
+
+/// A mock that serves `n` requests in turn, each answered `200 OK <body>`, returning them in order.
+async fn respond_n(
+    n: usize,
+    body: &'static str,
+) -> (String, tokio::task::JoinHandle<Vec<CapturedRequest>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for _ in 0..n {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            seen.push(read_request(&mut stream).await);
+            write_response(&mut stream, 200, "OK", body).await;
+        }
+        seen
+    });
+    (format!("http://{addr}"), handle)
+}
+
+#[tokio::test]
+async fn dshield_sends_a_firewall_log_of_recorded_facts_after_the_session_log() {
+    let (base_url, server) = respond_n(2, "OK 100 Bytes received").await;
+    let adapter = DShield::new(reqwest::Client::new(), "test-user:test-key", base_url);
+    let mut report = sample_report(build_dshield_categories(Some("ssh"), Category::Honeypot));
+    report.sighting = Some(Sighting {
+        observed_at: "2026-12-05T14:45:19Z".parse().unwrap(),
+        dest_ip: "192.0.2.10".parse().unwrap(),
+        dest_port: 22,
+    });
+
+    let result = adapter.submit(&report).await.unwrap();
+    assert!(result.accepted);
+    assert!(
+        result.body.contains("firewall: 200"),
+        "the row must show what happened to the firewall log: {}",
+        result.body
+    );
+
+    let seen = server.await.unwrap();
+    let first: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+    assert_eq!(first["type"], "cowrie");
+    let second: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+    assert_eq!(second["type"], "firewall");
+    assert_eq!(
+        seen[1].headers.get("x-isc-logtype").map(String::as_str),
+        Some("firewall")
+    );
+    assert_eq!(
+        second["authheader"],
+        *seen[1].headers.get("x-isc-authorization").unwrap(),
+        "the body must carry the same credential as the header"
+    );
+    let log = &second["logs"][0];
+    assert_eq!(
+        log["time"], 1_796_481_919_i64,
+        "epoch seconds of the sighting, an integer"
+    );
+    assert_eq!(log["sip"], "203.0.113.50");
+    assert_eq!(log["dip"], "192.0.2.10");
+    assert_eq!(log["proto"], 6, "TCP, as an IANA number not a name");
+    assert_eq!(log["dport"], 22);
+    assert_eq!(log["version"], 4);
+    // Recorded facts only: the ledger holds no source port or TCP flags, so neither is sent.
+    let mut keys: Vec<&str> = log
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec!["dip", "dport", "proto", "sip", "time", "version"]
+    );
+}
+
+#[tokio::test]
+async fn dshield_sends_no_firewall_log_without_a_recorded_destination() {
+    // One request served: a second would hang the mock's accept, and `submit` would error.
+    let (base_url, server) = respond_once(200, "OK", "OK 100 Bytes received").await;
+    let adapter = DShield::new(reqwest::Client::new(), "test-user:test-key", base_url);
+    let report = sample_report(build_dshield_categories(Some("ssh"), Category::Honeypot));
+    assert!(report.sighting.is_none());
+
+    let result = adapter.submit(&report).await.unwrap();
+    assert!(!result.body.contains("firewall"), "{}", result.body);
+    assert_eq!(server.await.unwrap().path, "/submitapi/");
+}
+
+#[tokio::test]
+async fn a_failed_firewall_log_does_not_fail_an_accepted_session_log() {
+    // The mock answers the first request and then refuses the second with a body-level ERROR.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        for body in ["OK 100 Bytes received", "ERROR: bad firewall log"] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            write_response(&mut stream, 200, "OK", body).await;
+        }
+    });
+    let adapter = DShield::new(
+        reqwest::Client::new(),
+        "test-user:test-key",
+        format!("http://{addr}"),
+    );
+    let mut report = sample_report(build_dshield_categories(Some("ssh"), Category::Honeypot));
+    report.sighting = Some(Sighting {
+        observed_at: Utc::now(),
+        dest_ip: "2001:db8::1".parse().unwrap(),
+        dest_port: 23,
+    });
+
+    let result = adapter.submit(&report).await.unwrap();
+    assert!(result.accepted, "the session log was accepted");
+    assert!(result.body.contains("firewall: failed"), "{}", result.body);
 }
 
 #[tokio::test]

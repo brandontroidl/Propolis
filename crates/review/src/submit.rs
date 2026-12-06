@@ -120,7 +120,7 @@ use core_scoring::{Category, IpScore, OperatorAllowlist, read_score};
 use crate::gatekeeper::{self, CooldownBook, GateReason, GateResult, VendorConfig};
 use crate::queue::{ReviewError, ReviewQueue};
 use crate::vendor::{
-    VendorAdapter, VendorError, VendorReport, build_categories, build_dshield_categories,
+    Sighting, VendorAdapter, VendorError, VendorReport, build_categories, build_dshield_categories,
     build_otx_categories,
 };
 
@@ -459,7 +459,23 @@ impl SubmissionRunner {
                         }
                     },
                 };
-                let report = match build_report(ip, &current_score, labels, name) {
+                // Only DShield's `firewall` log reads it, so the other vendors do not pay for the
+                // lookup. A failure costs that one log, never the report.
+                let sighting = if name == "dshield" {
+                    match latest_sighting(&self.pool, ip).await {
+                        Ok(s) => s,
+                        Err(e) => {
+                            tracing::warn!(
+                                %ip, error = %e,
+                                "sighting lookup failed; the dshield firewall log is skipped"
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                let report = match build_report(ip, &current_score, labels, name, sighting) {
                     Ok(r) => r,
                     Err(e) => {
                         tracing::error!(
@@ -593,6 +609,54 @@ async fn category_protocol_labels(
     Ok(map)
 }
 
+/// The newest established event per category, with the destination it carries: the same one-probe-
+/// per-category shape as [`PROTOCOL_LABELS_SQL`] (and for the same reason: it reads one row per
+/// category, never the address's whole history), selecting the node-side address and port instead
+/// of the protocol label. Filtering on those columns inside the probe would let it run past this
+/// address's rows into the next address's, so the rows are filtered in Rust.
+const SIGHTING_SQL: &str = "\
+    SELECT l.wan_ip, l.local_port, l.observed_at \
+    FROM unnest(enum_range(NULL::category_enum)) AS c(category) \
+    CROSS JOIN LATERAL ( \
+        SELECT e.source_ip, e.category AS cat, host(e.wan_ip) AS wan_ip, \
+               e.metadata->>'local_port' AS local_port, e.observed_at \
+        FROM event e \
+        WHERE (e.source_ip, e.category) >= ($1::inet, c.category) AND e.protocol = 'tcp' \
+        ORDER BY e.source_ip, e.category, e.observed_at DESC LIMIT 1 \
+    ) l \
+    WHERE l.source_ip = $1::inet AND l.cat = c.category";
+
+/// This address's most recent established connection whose destination the ledger holds, or
+/// `None` when no category's newest event carries both a `wan_ip` and a `local_port`.
+async fn latest_sighting(pool: &PgPool, ip: IpAddr) -> Result<Option<Sighting>, SubmitError> {
+    let rows = sqlx::query(SIGHTING_SQL)
+        .bind(ip.to_string())
+        .fetch_all(pool)
+        .await?;
+    let mut best: Option<Sighting> = None;
+    for row in rows {
+        let wan_ip: Option<String> = row.try_get("wan_ip")?;
+        let local_port: Option<String> = row.try_get("local_port")?;
+        let observed_at: DateTime<Utc> = row.try_get("observed_at")?;
+        let (Some(dest_ip), Some(dest_port)) = (
+            wan_ip.and_then(|v| v.parse::<IpAddr>().ok()),
+            local_port
+                .and_then(|v| v.parse::<u16>().ok())
+                .filter(|p| *p != 0),
+        ) else {
+            continue;
+        };
+        if best.is_none_or(|b| observed_at > b.observed_at) {
+            best = Some(Sighting {
+                observed_at,
+                dest_ip,
+                dest_port,
+            });
+        }
+    }
+    Ok(best)
+}
+
 /// Resolve the vendor-specific category codes for `(protocol_label,
 /// category)` by the adapter's own name. See the module doc comment's
 /// "Vendor-name dispatch".
@@ -616,6 +680,7 @@ fn build_report(
     current_score: &IpScore,
     protocol_labels: &HashMap<Category, Option<String>>,
     vendor_name: &str,
+    sighting: Option<Sighting>,
 ) -> Result<VendorReport, SubmitError> {
     // Deserializing into `Category`-keyed values (rather than the private
     // `core_scoring::scoring::engine::CategoryStat`) validates every key as
@@ -665,6 +730,7 @@ fn build_report(
         categories,
         comment,
         evidence_window: (current_score.first_seen, last_established),
+        sighting,
     })
 }
 
@@ -1061,5 +1127,126 @@ mod tests {
             "ten thousand datagrams do not make a category"
         );
         assert!(!labels.contains_key(&Category::Auth));
+    }
+
+    async fn event_to(
+        pool: &PgPool,
+        ip: &str,
+        wan: Option<&str>,
+        signal: SignalType,
+        ts: &str,
+        metadata: serde_json::Value,
+    ) {
+        append_event(
+            pool,
+            EventInput::from_signal(
+                ip.parse().unwrap(),
+                wan.map(|w| w.parse().unwrap()),
+                "sensor-sighting".into(),
+                signal,
+                Protocol::Tcp,
+                true,
+                ts.parse().unwrap(),
+                metadata,
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_sighting_is_the_newest_connection_that_names_a_destination(pool: PgPool) {
+        migrate(&pool).await;
+        let ip = "198.51.100.60";
+        // Older, in the honeypot category.
+        event_to(
+            &pool,
+            ip,
+            Some("192.0.2.10"),
+            SignalType::HoneypotLoginAttempt,
+            "2026-10-01T00:00:00Z",
+            serde_json::json!({"local_port": 22}),
+        )
+        .await;
+        // Newer, in another category: this one wins, port and address included.
+        event_to(
+            &pool,
+            ip,
+            Some("192.0.2.11"),
+            SignalType::SshBruteForce,
+            "2026-10-01T00:30:00Z",
+            serde_json::json!({"local_port": 2222}),
+        )
+        .await;
+        // Newest of all, but it names no destination (no wan_ip), so it cannot be a sighting.
+        event_to(
+            &pool,
+            ip,
+            None,
+            SignalType::CatchallProbe,
+            "2026-10-01T01:00:00Z",
+            serde_json::json!({"local_port": 9999}),
+        )
+        .await;
+        // Another address, newer: must not leak in.
+        event_to(
+            &pool,
+            "198.51.100.61",
+            Some("192.0.2.99"),
+            SignalType::HoneypotLoginAttempt,
+            "2026-10-01T02:00:00Z",
+            serde_json::json!({"local_port": 5555}),
+        )
+        .await;
+
+        let got = latest_sighting(&pool, ip.parse().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.dest_ip, "192.0.2.11".parse::<IpAddr>().unwrap());
+        assert_eq!(got.dest_port, 2222);
+        assert_eq!(
+            got.observed_at,
+            "2026-10-01T00:30:00Z".parse::<DateTime<Utc>>().unwrap()
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn an_address_with_no_recorded_destination_has_no_sighting(pool: PgPool) {
+        migrate(&pool).await;
+        let ip = "198.51.100.62";
+        // A wan_ip without a port, then a port without a wan_ip, then an unusable port.
+        event_to(
+            &pool,
+            ip,
+            Some("192.0.2.10"),
+            SignalType::HoneypotLoginAttempt,
+            "2026-10-01T00:00:00Z",
+            serde_json::json!({}),
+        )
+        .await;
+        event_to(
+            &pool,
+            ip,
+            None,
+            SignalType::SshBruteForce,
+            "2026-10-01T00:10:00Z",
+            serde_json::json!({"local_port": 22}),
+        )
+        .await;
+        event_to(
+            &pool,
+            ip,
+            Some("192.0.2.10"),
+            SignalType::CatchallProbe,
+            "2026-10-01T00:20:00Z",
+            serde_json::json!({"local_port": 0}),
+        )
+        .await;
+        assert_eq!(
+            latest_sighting(&pool, ip.parse().unwrap()).await.unwrap(),
+            None
+        );
     }
 }

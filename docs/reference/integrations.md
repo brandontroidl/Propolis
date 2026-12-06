@@ -119,8 +119,16 @@ and a vendor enabled with an empty API key is forced disabled, fail-closed
   attributes it is unconfirmed. And neither that client nor the server checks credentials in
   the response: a request signed with a made-up user and key returned `200 OK 290 Bytes
   received`, the same as a real one. A recorded DShield `success` therefore means "accepted",
-  never "credited to the account"; confirm attribution on the DShield account page. The
-  `"user:key"` single-slot composition is a noted open decision `[inferred]`
+  never "credited to the account"; confirm attribution on the DShield account page. Because
+  that client's own submissions are `firewall` logs, each report also sends one `firewall`
+  entry when the ledger holds a destination for the address
+  (`crates/review/src/vendor/dshield.rs#FirewallEntry`): the event time, the attacker, the
+  node's own address and the TCP port reached, taken from the newest established event that
+  records them (`crates/review/src/submit.rs#latest_sighting`). The reference client also sends
+  a source port and TCP flags; the ledger records neither, so they are omitted, and whether the
+  server accepts an entry without them is checked on the account page. The node's address is
+  sent unmasked. A failed firewall log does not fail the report; the submission row records
+  its outcome after `firewall:`. The `"user:key"` single-slot composition is a noted open decision `[inferred]`
   (`crates/review/src/main.rs#load_config_from_env`).
 - **OTX** (`crates/review/src/vendor/otx.rs#submit`) - pulses are forced
   `public: true` (OTX rejects private). `name = "propolis: {ip} ({timestamp})"`,

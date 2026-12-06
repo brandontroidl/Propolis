@@ -83,8 +83,45 @@ const LOG_TYPE: &str = "cowrie";
 #[derive(serde::Serialize)]
 struct SubmitPayload {
     r#type: String,
-    logs: Vec<LogEntry>,
+    logs: Vec<serde_json::Value>,
     authheader: String,
+}
+
+/// The log type DShield's firewall page is built from, and the one the account's "Log Submission
+/// Summary" counts. Sent in addition to `cowrie`, and only when the ledger holds a real
+/// destination for the address (see [`FirewallEntry`]).
+const FIREWALL_LOG_TYPE: &str = "firewall";
+
+/// One connection, in ISC's `firewall` schema, as the reference sensor's `fwlogparser.py` builds it:
+/// `time` (epoch seconds), `sip`, `dip`, `proto` (IANA number), `dport` and `version` (4 or 6).
+///
+/// Every value is a recorded fact: `time` is the event's `observed_at`, `sip` the attacker, `dip`
+/// the event's `wan_ip` (the node's own address, not masked as the reference sensor's optional
+/// anonymising does), `dport` the event's `local_port`. The reference client also sends `sport` and
+/// `flags`; the ledger records neither, so they are left out rather than invented. Whether ISC
+/// accepts an entry without them is not known from the code and is checked on the account page.
+#[derive(serde::Serialize)]
+struct FirewallEntry {
+    time: i64,
+    sip: String,
+    dip: String,
+    proto: u8,
+    dport: u16,
+    version: u8,
+}
+
+/// IANA protocol number for TCP: the ledger's sighting is an established connection.
+const PROTO_TCP: u8 = 6;
+
+fn firewall_entry(source_ip: std::net::IpAddr, s: &super::Sighting) -> FirewallEntry {
+    FirewallEntry {
+        time: s.observed_at.timestamp(),
+        sip: source_ip.to_string(),
+        dip: s.dest_ip.to_string(),
+        proto: PROTO_TCP,
+        dport: s.dest_port,
+        version: if source_ip.is_ipv4() { 4 } else { 6 },
+    }
 }
 
 /// One honeypot session, in ISC's `cowrie` schema.
@@ -112,6 +149,39 @@ struct LogEntry {
     banner: String,
 }
 
+impl DShield {
+    /// POST one log type. DShield answers 200 whatever it did with the entries, so a 200 means
+    /// only that the request was accepted; a body starting `ERROR` is a refusal.
+    async fn post(
+        &self,
+        log_type: &str,
+        logs: Vec<serde_json::Value>,
+    ) -> Result<VendorResponse, VendorError> {
+        let url = format!("{}/submitapi/", self.base_url);
+        let auth_header = self.build_auth_header();
+        let payload = SubmitPayload {
+            r#type: log_type.to_string(),
+            logs,
+            authheader: auth_header.clone(),
+        };
+        let builder = self
+            .client
+            .post(url)
+            .header("X-ISC-Authorization", &auth_header)
+            .header("X-ISC-LogType", log_type)
+            .header("User-Agent", "Propolis/0.1")
+            .json(&payload);
+
+        match send_and_classify(builder).await {
+            Ok(resp) if resp.body.starts_with("ERROR") => Err(VendorError::Permanent {
+                status: resp.status,
+                body: resp.body,
+            }),
+            other => other,
+        }
+    }
+}
+
 #[async_trait]
 impl VendorAdapter for DShield {
     fn name(&self) -> &str {
@@ -126,37 +196,35 @@ impl VendorAdapter for DShield {
             });
         }
 
-        let url = format!("{}/submitapi/", self.base_url);
-        let auth_header = self.build_auth_header();
-
-        let payload = SubmitPayload {
-            r#type: LOG_TYPE.to_string(),
-            logs: vec![LogEntry {
-                timestamp: report.evidence_window.1.to_rfc3339(),
-                source_ip: report.source_ip.to_string(),
-                user: String::new(),
-                password: String::new(),
-                last_command: String::new(),
-                hassh: String::new(),
-                banner: String::new(),
-            }],
-            authheader: auth_header.clone(),
+        let session = LogEntry {
+            timestamp: report.evidence_window.1.to_rfc3339(),
+            source_ip: report.source_ip.to_string(),
+            user: String::new(),
+            password: String::new(),
+            last_command: String::new(),
+            hassh: String::new(),
+            banner: String::new(),
         };
+        let mut response = self.post(LOG_TYPE, vec![to_log(&session)]).await?;
 
-        let builder = self
-            .client
-            .post(url)
-            .header("X-ISC-Authorization", &auth_header)
-            .header("X-ISC-LogType", LOG_TYPE)
-            .header("User-Agent", "Propolis/0.1")
-            .json(&payload);
-
-        match send_and_classify(builder).await {
-            Ok(resp) if resp.body.starts_with("ERROR") => Err(VendorError::Permanent {
-                status: resp.status,
-                body: resp.body,
-            }),
-            other => other,
+        // The firewall log rides along once the cowrie log was accepted. Its failure never fails
+        // the report (the session log already went), but it is recorded in the response body so the
+        // submission row shows what happened to each.
+        if let Some(sighting) = &report.sighting {
+            let entry = firewall_entry(report.source_ip, sighting);
+            let note = match self.post(FIREWALL_LOG_TYPE, vec![to_log(&entry)]).await {
+                Ok(fw) => format!("{} {}", fw.status, fw.body.trim()),
+                Err(e) => {
+                    tracing::warn!(error = %e, ip = %report.source_ip, "dshield firewall log failed");
+                    format!("failed: {e}")
+                }
+            };
+            response.body = format!("{}; firewall: {note}", response.body.trim());
         }
+        Ok(response)
     }
+}
+
+fn to_log<T: serde::Serialize>(entry: &T) -> serde_json::Value {
+    serde_json::to_value(entry).expect("a plain struct of strings and integers serializes")
 }

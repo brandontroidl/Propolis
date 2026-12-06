@@ -77,6 +77,19 @@ pub struct VendorReport {
     pub categories: Vec<String>,
     pub comment: String,
     pub evidence_window: (DateTime<Utc>, DateTime<Utc>),
+    /// The address's most recent established connection that the ledger holds a destination for.
+    /// `None` when no event carries one; a vendor that needs a destination (DShield's `firewall`
+    /// log) then sends nothing for it rather than inventing one.
+    pub sighting: Option<Sighting>,
+}
+
+/// One real connection to this node: when it arrived, which of the node's addresses it reached
+/// and on which TCP port. Taken from the ledger's `wan_ip` column and `metadata.local_port`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sighting {
+    pub observed_at: DateTime<Utc>,
+    pub dest_ip: IpAddr,
+    pub dest_port: u16,
 }
 
 /// A vendor's response to an accepted submission.

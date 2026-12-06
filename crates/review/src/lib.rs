@@ -27,8 +27,8 @@ pub use gatekeeper::{
 pub use queue::{QueueEntry, ReviewError, ReviewQueue};
 pub use submit::{HeldBreakdown, SubmissionRunner, SubmitError, SubmitResult};
 pub use vendor::{
-    AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, VendorAdapter, VendorError, VendorReport,
-    VendorResponse, build_categories, build_dshield_categories, build_otx_categories,
+    AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, Sighting, VendorAdapter, VendorError,
+    VendorReport, VendorResponse, build_categories, build_dshield_categories, build_otx_categories,
 };
 pub use volume::{VOLUME_DECISION_LAPSE_DAYS, VolumeEntry, VolumeQueue};
 

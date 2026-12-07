@@ -431,6 +431,11 @@ a JSON integer survives the `JSONB` round trip the hash chain re-reads (see
 |---|---|---|
 | `local_port` | integer | The accepted TCP socket's local port, or the bound UDP socket's port. Written by `EventEmitter::append` from the listener the emitting task serves (`crates/sensor-framework/src/arrival.rs#scope`, `crates/sensor-framework/src/emit.rs#append`), never by a sensor: `run_tcp_listener`, `run_tls_listener` and `run_udp_listener` set it for every handler. An upload carries the port of the connection that submitted it (`crates/sensor-framework/src/handoff.rs#submit`). sensor-dns stamps its UDP port on query and `rate_limited` summary events, and sensor-tftp stamps the request socket's port (69 in a deployment) on every event of a request, its upload included, though the transfer itself runs on an ephemeral port, and on its `rate_limited` summaries from the summary task and the shutdown flush (`crates/sensor-tftp/src/lib.rs#flush_rate_limited`). |
 
+`remote_port` (integer) is the peer's source port for an event that is one accepted connection
+or received datagram, stamped alongside `local_port` (`crates/sensor-framework/src/arrival.rs#Arrival`).
+Summaries that cover many connections carry none, and events from before this key existed have
+none. The DShield `firewall` log reads it as `sport`.
+
 The transport is `protocol` (`tcp` or `udp`), not a metadata key. The pair (`protocol`,
 `local_port`) names one listener: the catch-all's TCP and UDP listeners on the same port number
 are told apart only by `protocol`. Events written before this key existed have no `local_port`,

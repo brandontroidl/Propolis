@@ -93,19 +93,22 @@ struct SubmitPayload {
 const FIREWALL_LOG_TYPE: &str = "firewall";
 
 /// One connection, in ISC's `firewall` schema, as the reference sensor's `fwlogparser.py` builds it:
-/// `time` (epoch seconds), `sip`, `dip`, `proto` (IANA number), `dport` and `version` (4 or 6).
+/// `time` (epoch seconds), `sip`, `dip`, `proto` (IANA number), `sport`, `dport` and `version`
+/// (4 or 6).
 ///
 /// Every value is a recorded fact: `time` is the event's `observed_at`, `sip` the attacker, `dip`
 /// the event's `wan_ip` (the node's own address, not masked as the reference sensor's optional
-/// anonymising does), `dport` the event's `local_port`. The reference client also sends `sport` and
-/// `flags`; the ledger records neither, so they are left out rather than invented. Whether ISC
-/// accepts an entry without them is not known from the code and is checked on the account page.
+/// anonymising does), `sport` the event's `remote_port` (the attacker's own source port, which ISC's
+/// spec lists as required) and `dport` its `local_port`. The reference client also sends `flags`;
+/// the ledger records none and the spec marks them optional, so they are left out rather than
+/// invented.
 #[derive(serde::Serialize)]
 struct FirewallEntry {
     time: i64,
     sip: String,
     dip: String,
     proto: u8,
+    sport: u16,
     dport: u16,
     version: u8,
 }
@@ -119,6 +122,7 @@ fn firewall_entry(source_ip: std::net::IpAddr, s: &super::Sighting) -> FirewallE
         sip: source_ip.to_string(),
         dip: s.dest_ip.to_string(),
         proto: PROTO_TCP,
+        sport: s.source_port,
         dport: s.dest_port,
         version: if source_ip.is_ipv4() { 4 } else { 6 },
     }

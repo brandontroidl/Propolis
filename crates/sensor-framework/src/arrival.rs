@@ -1,4 +1,5 @@
-//! The listener an event arrived on, stamped onto every event as `metadata.local_port`.
+//! The listener an event arrived on, stamped onto every event as `metadata.local_port`, and the
+//! peer's own port as `metadata.remote_port` where the listener knows it.
 //!
 //! WHY. A sensor with several listeners (HTTP on 80 and 443, SMTP on three ports, the catch-all
 //! on dozens) reports them all under one `event.sensor` name, and nothing else on the event said
@@ -11,6 +12,11 @@
 //! (done by `run_tcp_listener` and `run_udp_listener`, and so by `run_tls_listener`), and
 //! `append` stamps whatever [`current`] returns. No sensor builds the key itself, so no sensor
 //! can forget it.
+//!
+//! `remote_port` is the source port of the accepted connection or received datagram: a recorded
+//! fact the DShield `firewall` log needs (`crates/review/src/vendor/dshield.rs#FirewallEntry`). The
+//! handlers that emit summaries for many connections at once carry no single peer, so they use
+//! [`Arrival::new`] and stamp no `remote_port`.
 //!
 //! The transport is NOT stamped: `event.protocol` already carries `tcp` or `udp` and is stored in
 //! its own column, in the same spelling the fleet inventory uses. Each sensor's
@@ -32,16 +38,33 @@ use sensor_wire::SensorEvent;
 /// The metadata key the arrival port is stamped under.
 pub const LOCAL_PORT_KEY: &str = "local_port";
 
+/// The metadata key the peer's source port is stamped under.
+pub const REMOTE_PORT_KEY: &str = "remote_port";
+
 /// The local port of the listener a connection or datagram arrived on: the accepted socket's
 /// local port for TCP, the bound socket's port for UDP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Arrival {
     pub local_port: u16,
+    /// The peer's source port, when this arrival is one connection or datagram.
+    pub remote_port: Option<u16>,
 }
 
 impl Arrival {
+    /// An arrival with no single peer: a listener-wide summary.
     pub fn new(local_port: u16) -> Self {
-        Self { local_port }
+        Self {
+            local_port,
+            remote_port: None,
+        }
+    }
+
+    /// An arrival that is one connection or datagram from `remote_port`.
+    pub fn from_peer(local_port: u16, remote_port: u16) -> Self {
+        Self {
+            local_port,
+            remote_port: Some(remote_port),
+        }
     }
 }
 
@@ -67,6 +90,9 @@ pub fn current() -> Option<Arrival> {
 pub(crate) fn stamp(event: &mut SensorEvent, arrival: Arrival) {
     if let Some(map) = event.metadata.as_object_mut() {
         map.insert(LOCAL_PORT_KEY.into(), arrival.local_port.into());
+        if let Some(remote_port) = arrival.remote_port {
+            map.insert(REMOTE_PORT_KEY.into(), remote_port.into());
+        }
     }
 }
 
@@ -128,6 +154,14 @@ mod tests {
         stamp(&mut event, Arrival::new(443));
         assert_eq!(event.metadata[LOCAL_PORT_KEY], serde_json::json!(443));
         assert_eq!(event.metadata["protocol_label"], "http");
+        assert!(
+            event.metadata.get(REMOTE_PORT_KEY).is_none(),
+            "no peer, no remote_port"
+        );
+
+        stamp(&mut event, Arrival::from_peer(443, 51514));
+        assert_eq!(event.metadata[LOCAL_PORT_KEY], serde_json::json!(443));
+        assert_eq!(event.metadata[REMOTE_PORT_KEY], serde_json::json!(51514));
 
         event.metadata = serde_json::Value::Null;
         stamp(&mut event, Arrival::new(443));

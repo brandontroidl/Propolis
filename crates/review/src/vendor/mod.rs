@@ -84,12 +84,14 @@ pub struct VendorReport {
 }
 
 /// One real connection to this node: when it arrived, which of the node's addresses it reached
-/// and on which TCP port. Taken from the ledger's `wan_ip` column and `metadata.local_port`.
+/// and on which TCP port, and the attacker's source port. Taken from the ledger's `wan_ip` column
+/// and `metadata.local_port` / `metadata.remote_port`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sighting {
     pub observed_at: DateTime<Utc>,
     pub dest_ip: IpAddr,
     pub dest_port: u16,
+    pub source_port: u16,
 }
 
 /// A vendor's response to an accepted submission.

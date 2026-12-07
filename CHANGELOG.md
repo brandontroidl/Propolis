@@ -12,8 +12,10 @@
 - **DShield `firewall` log.** A DShield report now also sends one `firewall` entry (time,
   attacker, the node's own address, TCP port reached) when the ledger holds a destination for the
   address, because the account page showed no received logs after `cowrie`-only submissions that returned `200`.
-  `sport` and `flags` are not recorded and are left out. A failed firewall log does not fail the
-  report (`crates/review/src/vendor/dshield.rs#FirewallEntry`,
+  Sensors now also record the attacker's source port as `metadata.remote_port`, sent as `sport`
+  (ISC's spec lists it as required); TCP `flags` are optional and not recorded, so they are left
+  out. Events from before this change have no source port and yield no firewall entry. A failed
+  firewall log does not fail the report (`crates/sensor-framework/src/arrival.rs#Arrival`, (`crates/review/src/vendor/dshield.rs#FirewallEntry`,
   `crates/review/src/submit.rs#latest_sighting`, `docs/reference/integrations.md`).
 
 ### Fixed

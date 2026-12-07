@@ -615,11 +615,12 @@ async fn category_protocol_labels(
 /// of the protocol label. Filtering on those columns inside the probe would let it run past this
 /// address's rows into the next address's, so the rows are filtered in Rust.
 const SIGHTING_SQL: &str = "\
-    SELECT l.wan_ip, l.local_port, l.observed_at \
+    SELECT l.wan_ip, l.local_port, l.remote_port, l.observed_at \
     FROM unnest(enum_range(NULL::category_enum)) AS c(category) \
     CROSS JOIN LATERAL ( \
         SELECT e.source_ip, e.category AS cat, host(e.wan_ip) AS wan_ip, \
-               e.metadata->>'local_port' AS local_port, e.observed_at \
+               e.metadata->>'local_port' AS local_port, \
+               e.metadata->>'remote_port' AS remote_port, e.observed_at \
         FROM event e \
         WHERE (e.source_ip, e.category) >= ($1::inet, c.category) AND e.protocol = 'tcp' \
         ORDER BY e.source_ip, e.category, e.observed_at DESC LIMIT 1 \
@@ -627,7 +628,9 @@ const SIGHTING_SQL: &str = "\
     WHERE l.source_ip = $1::inet AND l.cat = c.category";
 
 /// This address's most recent established connection whose destination the ledger holds, or
-/// `None` when no category's newest event carries both a `wan_ip` and a `local_port`.
+/// `None` when no category's newest event carries a `wan_ip`, a `local_port` and a `remote_port`.
+/// Events from before the source port was recorded have no `remote_port`, so they yield no
+/// sighting rather than one with an invented port.
 async fn latest_sighting(pool: &PgPool, ip: IpAddr) -> Result<Option<Sighting>, SubmitError> {
     let rows = sqlx::query(SIGHTING_SQL)
         .bind(ip.to_string())
@@ -637,10 +640,14 @@ async fn latest_sighting(pool: &PgPool, ip: IpAddr) -> Result<Option<Sighting>, 
     for row in rows {
         let wan_ip: Option<String> = row.try_get("wan_ip")?;
         let local_port: Option<String> = row.try_get("local_port")?;
+        let remote_port: Option<String> = row.try_get("remote_port")?;
         let observed_at: DateTime<Utc> = row.try_get("observed_at")?;
-        let (Some(dest_ip), Some(dest_port)) = (
+        let (Some(dest_ip), Some(dest_port), Some(source_port)) = (
             wan_ip.and_then(|v| v.parse::<IpAddr>().ok()),
             local_port
+                .and_then(|v| v.parse::<u16>().ok())
+                .filter(|p| *p != 0),
+            remote_port
                 .and_then(|v| v.parse::<u16>().ok())
                 .filter(|p| *p != 0),
         ) else {
@@ -651,6 +658,7 @@ async fn latest_sighting(pool: &PgPool, ip: IpAddr) -> Result<Option<Sighting>, 
                 observed_at,
                 dest_ip,
                 dest_port,
+                source_port,
             });
         }
     }
@@ -1166,7 +1174,7 @@ mod tests {
             Some("192.0.2.10"),
             SignalType::HoneypotLoginAttempt,
             "2026-10-01T00:00:00Z",
-            serde_json::json!({"local_port": 22}),
+            serde_json::json!({"local_port": 22, "remote_port": 40001}),
         )
         .await;
         // Newer, in another category: this one wins, port and address included.
@@ -1176,7 +1184,7 @@ mod tests {
             Some("192.0.2.11"),
             SignalType::SshBruteForce,
             "2026-10-01T00:30:00Z",
-            serde_json::json!({"local_port": 2222}),
+            serde_json::json!({"local_port": 2222, "remote_port": 40002}),
         )
         .await;
         // Newest of all, but it names no destination (no wan_ip), so it cannot be a sighting.
@@ -1186,7 +1194,7 @@ mod tests {
             None,
             SignalType::CatchallProbe,
             "2026-10-01T01:00:00Z",
-            serde_json::json!({"local_port": 9999}),
+            serde_json::json!({"local_port": 9999, "remote_port": 40003}),
         )
         .await;
         // Another address, newer: must not leak in.
@@ -1196,7 +1204,7 @@ mod tests {
             Some("192.0.2.99"),
             SignalType::HoneypotLoginAttempt,
             "2026-10-01T02:00:00Z",
-            serde_json::json!({"local_port": 5555}),
+            serde_json::json!({"local_port": 5555, "remote_port": 40004}),
         )
         .await;
 
@@ -1206,6 +1214,7 @@ mod tests {
             .unwrap();
         assert_eq!(got.dest_ip, "192.0.2.11".parse::<IpAddr>().unwrap());
         assert_eq!(got.dest_port, 2222);
+        assert_eq!(got.source_port, 40002);
         assert_eq!(
             got.observed_at,
             "2026-10-01T00:30:00Z".parse::<DateTime<Utc>>().unwrap()
@@ -1241,7 +1250,17 @@ mod tests {
             Some("192.0.2.10"),
             SignalType::CatchallProbe,
             "2026-10-01T00:20:00Z",
-            serde_json::json!({"local_port": 0}),
+            serde_json::json!({"local_port": 0, "remote_port": 40000}),
+        )
+        .await;
+        // A complete destination from before the source port was recorded: no port to send.
+        event_to(
+            &pool,
+            ip,
+            Some("192.0.2.10"),
+            SignalType::HoneypotLoginAttempt,
+            "2026-10-01T00:30:00Z",
+            serde_json::json!({"local_port": 22}),
         )
         .await;
         assert_eq!(

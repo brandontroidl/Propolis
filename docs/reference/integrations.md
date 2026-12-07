@@ -123,10 +123,12 @@ and a vendor enabled with an empty API key is forced disabled, fail-closed
   that client's own submissions are `firewall` logs, each report also sends one `firewall`
   entry when the ledger holds a destination for the address
   (`crates/review/src/vendor/dshield.rs#FirewallEntry`): the event time, the attacker, the
-  node's own address and the TCP port reached, taken from the newest established event that
-  records them (`crates/review/src/submit.rs#latest_sighting`). The reference client also sends
-  a source port and TCP flags; the ledger records neither, so they are omitted, and whether the
-  server accepts an entry without them is checked on the account page. The node's address is
+  node's own address, the attacker's source port (`sport`, which ISC's spec lists as required)
+  and the TCP port reached, taken from the newest established event that records all of them
+  (`crates/review/src/submit.rs#latest_sighting`). Events from before sensors stamped
+  `metadata.remote_port` have no source port and send no firewall entry. The reference client
+  also sends TCP flags; the spec marks them optional and the ledger records none, so they are
+  omitted. The node's address is
   sent unmasked. A failed firewall log does not fail the report; the submission row records
   its outcome after `firewall:`. The `"user:key"` single-slot composition is a noted open decision `[inferred]`
   (`crates/review/src/main.rs#load_config_from_env`).

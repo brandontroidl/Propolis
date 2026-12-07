@@ -226,7 +226,10 @@ where
             let local_port = stream
                 .local_addr()
                 .map_or(bound_addr.port(), |local| local.port());
-            let fut = arrival::scope(Arrival::new(local_port), handler(stream, peer, session_id));
+            let fut = arrival::scope(
+                Arrival::from_peer(local_port, peer.port()),
+                handler(stream, peer, session_id),
+            );
             // Registered before the spawn so a connection is never live but uncounted.
             let tracked = tracker.register();
             let run_tracker = tracker.clone();
@@ -355,7 +358,10 @@ where
                 }
             };
             let data = buf[..n].to_vec();
-            let fut = arrival::scope(Arrival::new(bound_addr.port()), handler(data, peer));
+            let fut = arrival::scope(
+                Arrival::from_peer(bound_addr.port(), peer.port()),
+                handler(data, peer),
+            );
             tokio::spawn(async move {
                 let _permit = permit; // released when this handler task ends
                 let _source_guard = source_guard;

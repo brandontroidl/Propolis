@@ -591,6 +591,7 @@ async fn dshield_sends_a_firewall_log_of_recorded_facts_after_the_session_log() 
         observed_at: "2026-12-05T14:45:19Z".parse().unwrap(),
         dest_ip: "192.0.2.10".parse().unwrap(),
         dest_port: 22,
+        source_port: 51514,
     });
 
     let result = adapter.submit(&report).await.unwrap();
@@ -623,6 +624,7 @@ async fn dshield_sends_a_firewall_log_of_recorded_facts_after_the_session_log() 
     assert_eq!(log["sip"], "203.0.113.50");
     assert_eq!(log["dip"], "192.0.2.10");
     assert_eq!(log["proto"], 6, "TCP, as an IANA number not a name");
+    assert_eq!(log["sport"], 51514);
     assert_eq!(log["dport"], 22);
     assert_eq!(log["version"], 4);
     // Recorded facts only: the ledger holds no source port or TCP flags, so neither is sent.
@@ -635,7 +637,7 @@ async fn dshield_sends_a_firewall_log_of_recorded_facts_after_the_session_log() 
     keys.sort_unstable();
     assert_eq!(
         keys,
-        vec!["dip", "dport", "proto", "sip", "time", "version"]
+        vec!["dip", "dport", "proto", "sip", "sport", "time", "version"]
     );
 }
 
@@ -674,6 +676,7 @@ async fn a_failed_firewall_log_does_not_fail_an_accepted_session_log() {
         observed_at: Utc::now(),
         dest_ip: "2001:db8::1".parse().unwrap(),
         dest_port: 23,
+        source_port: 51515,
     });
 
     let result = adapter.submit(&report).await.unwrap();

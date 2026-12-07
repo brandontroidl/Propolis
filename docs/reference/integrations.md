@@ -126,9 +126,10 @@ and a vendor enabled with an empty API key is forced disabled, fail-closed
   node's own address, the attacker's source port (`sport`, which ISC's spec lists as required)
   and the TCP port reached, taken from the newest established event that records all of them
   (`crates/review/src/submit.rs#latest_sighting`). Events from before sensors stamped
-  `metadata.remote_port` have no source port and send no firewall entry. The reference client
-  also sends TCP flags; the spec marks them optional and the ledger records none, so they are
-  omitted. The node's address is
+  `metadata.remote_port` have no source port and send no firewall entry. The entry has the
+  reference client's exact shape (`fwlogparser.py`): `sport` and `dport` as strings, `time`, `proto`
+  and `version` as integers, and a `flags` key that is the empty string because the ledger records
+  no TCP flags; ISC silently drops an entry missing a key it expects. The node's address is
   sent unmasked. A failed firewall log does not fail the report; the submission row records
   its outcome after `firewall:`. The `"user:key"` single-slot composition is a noted open decision `[inferred]`
   (`crates/review/src/main.rs#load_config_from_env`).

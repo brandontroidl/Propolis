@@ -624,10 +624,17 @@ async fn dshield_sends_a_firewall_log_of_recorded_facts_after_the_session_log() 
     assert_eq!(log["sip"], "203.0.113.50");
     assert_eq!(log["dip"], "192.0.2.10");
     assert_eq!(log["proto"], 6, "TCP, as an IANA number not a name");
-    assert_eq!(log["sport"], 51514);
-    assert_eq!(log["dport"], 22);
+    assert_eq!(
+        log["sport"], "51514",
+        "ports are strings, as the reference client sends them"
+    );
+    assert_eq!(log["dport"], "22");
+    assert_eq!(
+        log["flags"], "",
+        "no flags recorded: the key is present and empty"
+    );
     assert_eq!(log["version"], 4);
-    // Recorded facts only: the ledger holds no source port or TCP flags, so neither is sent.
+    // The reference client's exact key set.
     let mut keys: Vec<&str> = log
         .as_object()
         .unwrap()
@@ -637,7 +644,9 @@ async fn dshield_sends_a_firewall_log_of_recorded_facts_after_the_session_log() 
     keys.sort_unstable();
     assert_eq!(
         keys,
-        vec!["dip", "dport", "proto", "sip", "sport", "time", "version"]
+        vec![
+            "dip", "dport", "flags", "proto", "sip", "sport", "time", "version"
+        ]
     );
 }
 

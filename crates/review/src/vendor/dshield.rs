@@ -93,23 +93,29 @@ struct SubmitPayload {
 const FIREWALL_LOG_TYPE: &str = "firewall";
 
 /// One connection, in ISC's `firewall` schema, as the reference sensor's `fwlogparser.py` builds it:
-/// `time` (epoch seconds), `sip`, `dip`, `proto` (IANA number), `sport`, `dport` and `version`
-/// (4 or 6).
+/// `time` (epoch seconds), `sip`, `dip`, `proto` (IANA number), `sport`, `dport`, `flags` and
+/// `version` (4 or 6).
+///
+/// The shape is the reference client's exactly: its parser takes `sport` and `dport` from the
+/// kernel log as strings, always sets the `flags` key (an empty string when no flag bits are
+/// known), and keeps `time`, `proto` and `version` as integers. ISC silently drops an entry that
+/// lacks a key it expects (see [`LogEntry`]), so a missing `flags` is the likeliest reason an
+/// entry that returned `200` never reached the account.
 ///
 /// Every value is a recorded fact: `time` is the event's `observed_at`, `sip` the attacker, `dip`
 /// the event's `wan_ip` (the node's own address, not masked as the reference sensor's optional
 /// anonymising does), `sport` the event's `remote_port` (the attacker's own source port, which ISC's
-/// spec lists as required) and `dport` its `local_port`. The reference client also sends `flags`;
-/// the ledger records none and the spec marks them optional, so they are left out rather than
-/// invented.
+/// spec lists as required) and `dport` its `local_port`. The ledger records no TCP flags, so `flags` is the
+/// empty string, which is what the reference sends when none are known, never a guessed flag set.
 #[derive(serde::Serialize)]
 struct FirewallEntry {
     time: i64,
     sip: String,
     dip: String,
     proto: u8,
-    sport: u16,
-    dport: u16,
+    sport: String,
+    dport: String,
+    flags: &'static str,
     version: u8,
 }
 
@@ -122,8 +128,9 @@ fn firewall_entry(source_ip: std::net::IpAddr, s: &super::Sighting) -> FirewallE
         sip: source_ip.to_string(),
         dip: s.dest_ip.to_string(),
         proto: PROTO_TCP,
-        sport: s.source_port,
-        dport: s.dest_port,
+        sport: s.source_port.to_string(),
+        dport: s.dest_port.to_string(),
+        flags: "",
         version: if source_ip.is_ipv4() { 4 } else { 6 },
     }
 }

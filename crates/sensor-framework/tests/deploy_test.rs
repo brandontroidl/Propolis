@@ -601,11 +601,12 @@ fn propolis_unit_has_hardening_directives() {
     assert!(unit.contains("PrivateTmp=yes"));
     // Needs all three families at once - see deploy/propolis.service's own header for why this is
     // the one unit in the deploy set that does (AF_UNIX for a same-host PostgreSQL socket, plus
-    // AF_INET/AF_INET6 for outbound vendor HTTPS and the console's inbound listener).
+    // AF_INET/AF_INET6 for outbound vendor HTTPS and the console's inbound listener) - and
+    // AF_NETLINK for the fetcher's getifaddrs() self-target guard.
     assert!(
-        unit.contains("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX"),
+        unit.contains("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK\n"),
         "propolis needs AF_UNIX (local PostgreSQL) in addition to AF_INET/AF_INET6 (vendor HTTPS \
-         and the console listener)"
+         and the console listener), and AF_NETLINK (getifaddrs in the fetcher)"
     );
 
     assert!(unit.contains("User="), "missing User directive");

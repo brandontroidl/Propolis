@@ -204,7 +204,7 @@ account is refused for both.
 
 `propolis migrate --init-roles` creates roles without passwords, so a node set up this way from
 the start never has one. The daemon's unit already allows Unix sockets
-(`deploy/propolis.service#RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`). This does not
+(`deploy/propolis.service#RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK`). This does not
 apply where PostgreSQL is on another host: there the roles authenticate over the network, with
 a password or a client certificate.
 

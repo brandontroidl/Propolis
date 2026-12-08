@@ -21,6 +21,11 @@
 
 ### Changed
 
+- **`propolis.service` allows `AF_NETLINK`** - the fetcher's self-target guard enumerates the host's
+  own addresses with `getifaddrs`, which opens a netlink socket; the unit's address-family filter
+  blocked it (`EAFNOSUPPORT`), so the fetcher failed closed and raised `subsystem-gaveup`. Raw and
+  packet sockets stay denied (`deploy/propolis.service#RestrictAddressFamilies`,
+  `docs/security/filesystem-and-db-protections.md`). `PROPOLIS_FETCH_OWN_IPS` remains supported.
 - **ATT&CK ids re-checked against v20.1** - all 21 technique ids still exist with the same names,
   so no rule changed; the recorded matrix version is now v20.1 (it was v19.2), and the tactic
   names in the docs follow v20's Stealth and Defense Impairment

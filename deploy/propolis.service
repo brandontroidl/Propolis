@@ -22,7 +22,7 @@
 #   - RestrictAddressFamilies carries all three families any of the four separately needed: AF_UNIX
 #     (intake's own widening, for a same-host PostgreSQL-over-Unix-socket deployment) plus
 #     AF_INET/AF_INET6 (review's outbound HTTPS to vendor APIs and console's inbound loopback
-#     listener).
+#     listener), plus AF_NETLINK for the fetcher's interface enumeration (see the directive).
 #   - ReadOnlyPaths=/var/log/propolis: identical to intake.service's own grant - the intake
 #     subsystem tails every sensor's log, read-only. Needs supplementary group membership to
 #     actually read the files: `propolis` must be added as a member of both `propolis-catchall`
@@ -151,8 +151,11 @@ ProtectKernelTunables=yes
 ProtectControlGroups=yes
 # All three families: AF_UNIX for a same-host PostgreSQL-over-Unix-socket deployment (matching
 # intake's own widening), AF_INET/AF_INET6 for outbound HTTPS to vendor APIs (matching review) and
-# the console's inbound loopback listener (matching console.service).
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# the console's inbound loopback listener (matching console.service). AF_NETLINK is for
+# getifaddrs(3), which the fetcher's self-target guard uses to learn the host's own addresses;
+# without it the call fails with EAFNOSUPPORT and the fetcher fails closed (refuses to run).
+# AF_NETLINK is the routing socket family only; raw and packet sockets stay denied.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 # The credential of the role that owns the database schema (deploy/migrate.sh). The daemon
 # connects as a role that can append to the ledger and not change it; that only holds while it
 # cannot read the owner's URL, so the file is denied by mount as well as by its 0600 root mode.

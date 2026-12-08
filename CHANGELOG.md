@@ -21,6 +21,10 @@
 
 ### Changed
 
+- **The suggested `blocklist-sync.sh` cron runs every 10 minutes, not hourly** - a feed build can
+  land at any minute, and one push an hour left the public repo behind the feed for longer than
+  `feed-push-stale`'s threshold, so it paged with nothing failing. The script is idempotent
+  (`docs/operations/routine-procedures.md`, `docs/troubleshooting/integrations-and-feed.md`).
 - **`propolis.service` allows `AF_NETLINK`** - the fetcher's self-target guard enumerates the host's
   own addresses with `getifaddrs`, which opens a netlink socket; the unit's address-family filter
   blocked it (`EAFNOSUPPORT`), so the fetcher failed closed and raised `subsystem-gaveup`. Raw and

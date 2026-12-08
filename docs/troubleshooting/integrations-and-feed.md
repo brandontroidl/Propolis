@@ -171,7 +171,9 @@ from cron on the honeypot node after each atomic feed swap; the crontab entry
 itself is an operator action referenced only by comment - nothing in `deploy/`
 wires it up. With the ops monitor enabled, the `feed-push-stale` condition pages
 when the local feed has moved on from the script's last successful push by more
-than `PROPOLIS_OPS_FEED_STALE_MULTIPLE` build cycles. A box that has never pushed
+than `PROPOLIS_OPS_FEED_STALE_MULTIPLE` build cycles. An hourly cron can trip it on its own: a build that lands just after the run leaves the repo
+behind for up to an hour. Run the cron every 10 minutes (`docs/operations/routine-procedures.md`).
+A box that has never pushed
 is paged only with `PROPOLIS_OPS_FEED_PUSH_EXPECTED=true`, and then only once the
 stale threshold has elapsed since the daemon started; set it once the cron is
 installed, so a push that has never succeeded is reported rather than read as

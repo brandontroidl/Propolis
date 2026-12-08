@@ -196,8 +196,14 @@ with a crontab entry such as:
 
 ```
 PROPOLIS_BLOCKLIST_SSH_KEY=/var/lib/propolis-blocklist/deploy_key
-5 * * * * /usr/local/lib/propolis/blocklist-sync.sh >> /var/lib/propolis-blocklist/sync.log 2>&1
+*/10 * * * * /usr/local/lib/propolis/blocklist-sync.sh >> /var/lib/propolis-blocklist/sync.log 2>&1
 ```
+
+Run it more often than once an hour. A build can land at any minute, and with one push per hour
+the public repo trails the feed by up to an hour, which is longer than `feed-push-stale`'s
+threshold (`PROPOLIS_OPS_FEED_STALE_MULTIPLE` build cycles) and pages with nothing failing. The
+script is idempotent: a run with no new build commits nothing and `git push` is a no-op, so a
+short interval costs only a few seconds of cron time. Each run refreshes the last-pushed marker.
 
 Moving an existing root crontab: `chown -R propolis-blocklist:propolis-blocklist`
 the checkout, move the deploy key into `/var/lib/propolis-blocklist` owned by the

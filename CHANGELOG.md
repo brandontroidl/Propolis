@@ -19,6 +19,13 @@
   firewall log does not fail the report (`crates/sensor-framework/src/arrival.rs#Arrival`, (`crates/review/src/vendor/dshield.rs#FirewallEntry`,
   `crates/review/src/submit.rs#latest_sighting`, `docs/reference/integrations.md`).
 
+### Changed
+
+- **ATT&CK ids re-checked against v20.1** - all 21 technique ids still exist with the same names,
+  so no rule changed; the recorded matrix version is now v20.1 (it was v19.2), and the tactic
+  names in the docs follow v20's Stealth and Defense Impairment
+  (`crates/review/src/attack/rules.rs#MATRIX_VERSION`, `docs/reference/attack-tagging.md`).
+
 ### Fixed
 
 - **The console's phone layout is compact** - the masthead no longer stays pinned (it took about a

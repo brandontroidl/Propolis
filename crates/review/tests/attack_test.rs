@@ -686,7 +686,7 @@ async fn tags_read_back_grouped_by_technique_with_the_matrix_version(pool: PgPoo
     assert_eq!(by_source["192.0.2.50"], *view);
     let json = serde_json::to_value(&by_source["192.0.2.50"][0]).unwrap();
     assert_eq!(json["technique"], "T1082");
-    assert_eq!(json["matrix_version"], "v19.2");
+    assert_eq!(json["matrix_version"], "v20.1");
     assert_eq!(json["evidence"][0]["event_id"], ids[0]);
     assert_eq!(
         attack::session_tags(&pool, &[session.to_string()])

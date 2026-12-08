@@ -39,9 +39,9 @@ The tactic names below are ATT&CK Enterprise **v20.1**, read from attack.mitre.o
 appears in the Enterprise tactic list: **Stealth** (TA0005) holds T1070.004, and a separate
 **Defense Impairment** (TA0112) holds T1222.002, T1685 and T1686. Every one of the 21
 technique ids in `crates/review/src/attack/rules.rs#RULES` is still present in v20.1 with the
-name the rule table uses. The code and `docs/reference/attack-tagging.md` still say v19.2
-(`crates/review/src/attack/rules.rs#MATRIX_VERSION`); updating that version is a separate
-change, tracked below.
+name the rule table uses, so the code
+(`crates/review/src/attack/rules.rs#MATRIX_VERSION`) and `docs/reference/attack-tagging.md` now
+record v20.1 and the ids needed no change.
 
 ## What the tagger covers today
 
@@ -228,9 +228,9 @@ and use inside the honeypot.
    by the HTTP sensor.
 6. **`honeypot_session_end` is telemetry.** It never scores, so session length does not
    contribute to any lifecycle stage.
-7. **The matrix version in the code is behind.** `MATRIX_VERSION` says v19.2; the current
-   release is v20.1. Every technique id still resolves, but the tactic names changed (Stealth,
-   Defense Impairment), so the prose in `docs/reference/attack-tagging.md` about v19 is stale.
+7. **The matrix version in the code was behind.** `MATRIX_VERSION` said v19.2 and the current
+   release is v20.1. Every technique id still resolves, so only the version and the tactic names
+   changed. Closed in the same change as this page.
 
 ## Candidate work
 
@@ -238,6 +238,5 @@ and use inside the honeypot.
 2. Classify HTTP uploads as uploads (finding 5).
 3. Decide whether canary credentials are acceptable under the never-store invariant
    (finding 3).
-4. Update `MATRIX_VERSION` and `docs/reference/attack-tagging.md` to v20.1 (finding 7); the
-   ids need no change.
+4. Done: `MATRIX_VERSION` and `docs/reference/attack-tagging.md` are at v20.1 (finding 7).
 5. Add a rule for reads of credential files (finding 4), if the operator wants that stage tagged.

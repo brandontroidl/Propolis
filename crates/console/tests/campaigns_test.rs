@@ -1407,7 +1407,7 @@ async fn indexer_written_techniques_show_on_the_ip_page_and_both_campaign_pages(
     let panel = between(&ip, "ATT&amp;CK techniques", "Network profile");
     assert!(
         panel.contains(
-            r#"<span class="sev" title="ATT&amp;CK v19.2">T1105</span> Ingress Tool Transfer"#
+            r#"<span class="sev" title="ATT&amp;CK v20.1">T1105</span> Ingress Tool Transfer"#
         ) && panel.contains("upload-sample")
             && panel.contains(&sha),
         "{panel}"
@@ -1416,7 +1416,7 @@ async fn indexer_written_techniques_show_on_the_ip_page_and_both_campaign_pages(
     let header = between(&ip, r#"<summary class="session-header">"#, "</summary>");
     assert!(
         header.contains(
-            r#"<span class="sev" title="Ingress Tool Transfer, ATT&amp;CK v19.2">T1105</span>"#
+            r#"<span class="sev" title="Ingress Tool Transfer, ATT&amp;CK v20.1">T1105</span>"#
         ),
         "{header}"
     );
@@ -1468,7 +1468,7 @@ async fn untagged_pages_say_so_and_list_rows_show_chips_only_when_tagged(pool: P
     let t = row_of(tagged);
     assert!(
         t.contains(
-            r#"<span class="sev" title="Ingress Tool Transfer, ATT&amp;CK v19.2">T1105</span>"#
+            r#"<span class="sev" title="Ingress Tool Transfer, ATT&amp;CK v20.1">T1105</span>"#
         ) && t.contains("T1059.004"),
         "{t}"
     );

@@ -14,9 +14,11 @@ ids. A tag is a fixed rule matched against exact evidence in one ledger event. I
 and not a model, it is never published to the feed, and it is never sent to a vendor. Every tag
 carries the rule that produced it, the event it came from and the token that matched.
 
-**Matrix version.** Technique ids and names were checked on 2026-10-09 against the ATT&CK
-Enterprise matrix, release **v19.2** (2026-04-28, the current release at that date), on
-attack.mitre.org. v19 reorganized Impair Defenses: T1562 and T1562.001 now redirect to **T1685
+**Matrix version.** Technique ids and names were checked on 2026-10-09 against release v19.2 and
+re-checked on 2026-12-07 against release **v20.1**, the current release, on attack.mitre.org:
+all 21 ids are present with the names below. v20 also replaced the tactic Defense Evasion with
+**Stealth** and a separate **Defense Impairment** tactic (the latter holds T1222.002, T1685 and
+T1686); the technique ids here are unchanged. v19 reorganized Impair Defenses: T1562 and T1562.001 now redirect to **T1685
 Disable or Modify Tools**, and the firewall sub-technique is **T1686 Disable or Modify System
 Firewall**, so those two are the ids used here. The version is stored in code as
 `crates/review/src/attack/rules.rs#MATRIX_VERSION` and is returned with every tag read back.
@@ -122,7 +124,7 @@ and that list disagree on a rule id or its technique.
 | `http-exploit-attempt` | T1190 Exploit Public-Facing Application | a `honeypot_command_exec` event on `http` whose `http_attack` classes include `path_traversal`, `sql_injection`, `command_injection` or `exploit_probe` | the first of those classes found |
 
 The ids the SQL and Redis rules use were re-checked on 2026-10-10 on attack.mitre.org against the
-release it showed as current, v19.2: T1098 Account Manipulation (Persistence, Privilege
+release it showed as current then, v19.2, and again on 2026-12-07 against v20.1: T1098 Account Manipulation (Persistence, Privilege
 Escalation; its procedure examples include an MS-SQL `sp_addlinkedsrvlogin` command), T1136
 Create Account (Persistence), T1059 Command and Scripting Interpreter (Execution), T1082 System
 Information Discovery and T1033 System Owner/User Discovery (Discovery), T1005 Data from Local
@@ -131,9 +133,8 @@ for T1098, T1136 and T1059 because none of their sub-techniques is a database ac
 database-launched command.
 
 T1190 Exploit Public-Facing Application (Initial Access) was added with the HTTP rule on
-2026-12-02. Its name was confirmed on attack.mitre.org's technique page; the page was not
-re-read against release v19.2 specifically, so re-check it with the other ids when the matrix
-releases.
+2026-12-02. Its name was confirmed on attack.mitre.org's technique page and again against release v20.1
+on 2026-12-07. Re-check it with the other ids when the matrix releases.
 
 A matched token is attacker data. It is redacted of URL credentials and authorization values,
 sanitized and cut to 256 bytes (`crates/review/src/attack/mod.rs#clean`), and a consumer shows it

@@ -15,7 +15,7 @@ const EVIDENCE_SHOWN: usize = 3;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct TagChip {
     pub id: String,
-    /// "Unix Shell, ATT&CK v19.2".
+    /// "Unix Shell, ATT&CK v20.1".
     pub title: String,
 }
 
@@ -84,7 +84,7 @@ mod tests {
         TagView {
             technique: technique.to_string(),
             name: "Unix Shell".to_string(),
-            matrix_version: "v19.2",
+            matrix_version: "v20.1",
             evidence: (0..evidence)
                 .map(|i| RuleEvidence {
                     rule: format!("rule-{i}"),
@@ -109,6 +109,6 @@ mod tests {
     fn a_chip_names_the_technique_and_the_matrix_release_on_hover() {
         let c = chips(&[tag("T1059.004", 1)]);
         assert_eq!(c[0].id, "T1059.004");
-        assert_eq!(c[0].title, "Unix Shell, ATT&CK v19.2");
+        assert_eq!(c[0].title, "Unix Shell, ATT&CK v20.1");
     }
 }

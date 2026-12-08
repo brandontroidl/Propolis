@@ -97,9 +97,9 @@ pub struct Rule {
     pub eval: fn(&Input) -> Option<String>,
 }
 
-/// The ATT&CK Enterprise release the technique ids and names were checked against (2026-10-09,
+/// The ATT&CK Enterprise release the technique ids and names were checked against (2026-12-07,
 /// attack.mitre.org). v19 moved Impair Defenses (T1562) to T1685 and T1686.
-pub const MATRIX_VERSION: &str = "v19.2";
+pub const MATRIX_VERSION: &str = "v20.1";
 
 pub const RULES: [Rule; 29] = [
     Rule {

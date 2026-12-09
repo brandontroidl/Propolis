@@ -82,10 +82,12 @@ longer ([retention](retention.md#why-the-sensors-prune-their-own-spools)).
 
 Several parts of the split are not finished. Read this before building anything.
 
-- **One collector per CA.** `provision-certs` creates a new CA on every run, issues one gateway
-  certificate and one collector certificate from it, and never writes the CA's private key
-  (`crates/provision-certs/src/lib.rs#provision`). No shipped tool can issue a second collector
-  certificate under an existing CA, so this page sets up one collector.
+- **All collectors are issued in one run.** `provision-certs` creates a new CA on every run and
+  never writes the CA's private key, so no later run can add a collector under the same CA. Name
+  every collector on the command line (`provision-certs <out> <gateway-dns> <id>...`), which issues
+  one gateway certificate and a certificate for each id from the same CA
+  (`crates/provision-certs/src/lib.rs#provision_collectors`). Adding a collector afterwards means
+  a new run, and with it a new CA and reinstalled files on every host.
 - **No revocation and no expiry.** `provision` sets no validity period, so the certificates carry
   the library's default of 1975 to 4096, and the gateway checks no revocation list
   (`crates/provision-certs/src/lib.rs#provision`, `crates/collector-wire/src/tls.rs#server_config`).
@@ -142,8 +144,14 @@ sudo install -d -m 0700 /root/propolis-certs
 sudo ./target/release/provision-certs /root/propolis-certs gateway.example.internal collector-01
 ```
 
-It prints a `wrote` line for each of five files (`crates/provision-certs/src/main.rs#main`,
-`crates/provision-certs/src/lib.rs#provision`):
+For several collectors, list every id in the same run, for example
+`provision-certs /root/propolis-certs gateway.example.internal sao-paulo dallas new-york miami`.
+Each id gets its own `<id>.crt` and `<id>.key` under the one CA, and the tool refuses a duplicate
+id, `ca` or `gateway` before writing anything. Install only that collector's own pair, plus
+`ca.crt`, on each collector host; the other collectors' keys never leave the control plane.
+
+For one collector it prints a `wrote` line for each of five files
+(`crates/provision-certs/src/main.rs#legacy`, `crates/provision-certs/src/lib.rs#provision`):
 
 | File | Mode | Installed on |
 |---|---|---|
@@ -153,8 +161,9 @@ It prints a `wrote` line for each of five files (`crates/provision-certs/src/mai
 | `collector-01.crt` | 0644 | collector |
 | `collector-01.key` | 0600 | collector |
 
-Running it again into the same directory replaces all five files with ones from a new CA (the
-collector's too, when the id is the same). Once the gateway runs with the new files, a collector
+Running it again into the same directory replaces the CA, the gateway's files and the files of
+every id named (collectors named in the earlier run but not this one keep files from the old CA,
+which the new gateway rejects). Once the gateway runs with the new files, a collector
 still holding the previous run's files can no longer connect.
 
 ## 3. Set up the control plane

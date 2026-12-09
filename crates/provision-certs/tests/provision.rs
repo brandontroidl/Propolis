@@ -279,3 +279,78 @@ fn existing_symlink_is_replaced_without_touching_its_target() {
             .is_symlink()
     );
 }
+
+#[test]
+fn several_collectors_share_one_ca_and_each_gets_its_own_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = ["sao-paulo", "dallas", "new-york", "miami"];
+    provision_certs::provision_collectors(dir.path(), "gateway.local", &ids).unwrap();
+    let ca = std::fs::read(dir.path().join("ca.crt")).unwrap();
+    let mut keys = Vec::new();
+    for id in ids {
+        let crt = std::fs::read(dir.path().join(format!("{id}.crt"))).unwrap();
+        let key = std::fs::read(dir.path().join(format!("{id}.key"))).unwrap();
+        assert!(
+            collector_wire::tls::client_config(&ca, &crt, &key).is_ok(),
+            "{id}'s pair must verify against the shared CA"
+        );
+        keys.push(key);
+    }
+    keys.sort();
+    keys.dedup();
+    assert_eq!(
+        keys.len(),
+        ids.len(),
+        "every collector needs a distinct key"
+    );
+    // The CA key is deliberately never written, however many collectors are issued.
+    assert!(!dir.path().join("ca.key").exists());
+}
+
+#[test]
+fn bad_collector_lists_are_rejected_before_writing_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let rejected = |ids: &[&str]| {
+        let err =
+            provision_certs::provision_collectors(dir.path(), "gateway.local", ids).unwrap_err();
+        assert!(
+            std::fs::read_dir(dir.path()).unwrap().next().is_none(),
+            "{ids:?} must leave the output directory empty"
+        );
+        err
+    };
+    assert!(matches!(rejected(&[]), ProvisionError::NoCollectors));
+    assert!(matches!(
+        rejected(&["a", "a"]),
+        ProvisionError::DuplicateCollectorId(_)
+    ));
+    assert!(matches!(
+        rejected(&["ok", "gateway"]),
+        ProvisionError::ReservedCollectorId(_)
+    ));
+    assert!(matches!(
+        rejected(&["ca"]),
+        ProvisionError::ReservedCollectorId(_)
+    ));
+    assert!(matches!(
+        rejected(&["ok", "../x"]),
+        ProvisionError::InvalidCollectorId(_)
+    ));
+}
+
+#[test]
+fn cli_accepts_several_collector_ids_and_lists_each_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli(&[
+        &dir.path().display().to_string(),
+        "gateway.local",
+        "dallas",
+        "miami",
+    ]);
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    for f in ["dallas.crt", "dallas.key", "miami.crt", "miami.key"] {
+        assert!(stdout.contains(f), "missing {f} in {stdout}");
+        assert!(dir.path().join(f).exists());
+    }
+}

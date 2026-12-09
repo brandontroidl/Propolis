@@ -47,10 +47,14 @@ fn sensor_tls(args: &[String]) -> ExitCode {
 }
 
 fn legacy(args: &[String]) -> ExitCode {
-    let [_, out_dir, gateway_dns, collector_id] = args else {
-        eprintln!("usage: provision-certs <out-dir> <gateway-dns> <collector-id>");
+    let [_, out_dir, gateway_dns, collector_ids @ ..] = args else {
+        eprintln!("usage: provision-certs <out-dir> <gateway-dns> <collector-id>...");
         return ExitCode::FAILURE;
     };
+    if collector_ids.is_empty() {
+        eprintln!("usage: provision-certs <out-dir> <gateway-dns> <collector-id>...");
+        return ExitCode::FAILURE;
+    }
 
     let out = Path::new(out_dir);
     if let Err(err) = std::fs::create_dir_all(out) {
@@ -58,18 +62,22 @@ fn legacy(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    if let Err(err) = provision_certs::provision(out, gateway_dns, collector_id) {
+    let ids: Vec<&str> = collector_ids.iter().map(String::as_str).collect();
+    if let Err(err) = provision_certs::provision_collectors(out, gateway_dns, &ids) {
         eprintln!("provisioning failed: {err}");
         return ExitCode::FAILURE;
     }
 
-    for file in [
+    let mut files = vec![
         "ca.crt".to_string(),
         "gateway.crt".to_string(),
         "gateway.key".to_string(),
-        format!("{collector_id}.crt"),
-        format!("{collector_id}.key"),
-    ] {
+    ];
+    for collector_id in &ids {
+        files.push(format!("{collector_id}.crt"));
+        files.push(format!("{collector_id}.key"));
+    }
+    for file in files {
         println!("wrote {}", out.join(&file).display());
     }
 

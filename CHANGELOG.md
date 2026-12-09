@@ -4,6 +4,12 @@
 
 ### Added
 
+- **`provision-certs` issues certificates for several collectors in one run** -
+  `provision-certs <out> <gateway-dns> <collector-id>...` mints one CA, one gateway certificate and a
+  certificate per collector, so a fleet of collectors can share a gateway. The CA key is still never
+  written; duplicate ids and the reserved ids `ca` and `gateway` are refused before any file is
+  written (`crates/provision-certs/src/lib.rs#provision_collectors`,
+  `docs/operations/split-deployment.md`).
 - **HTTP attacks are tagged with ATT&CK T1190** - the campaign indexer now reads the
   `http_attack` classes `sensor-http` records and tags a request that matched `path_traversal`,
   `sql_injection`, `command_injection` or `exploit_probe` with Exploit Public-Facing Application

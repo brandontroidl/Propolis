@@ -17,6 +17,12 @@ use rcgen::{
 pub enum ProvisionError {
     #[error("collector id is not a safe filename component: {0:?}")]
     InvalidCollectorId(String),
+    #[error("collector id {0:?} would overwrite a CA or gateway file; choose another")]
+    ReservedCollectorId(String),
+    #[error("collector id {0:?} is listed more than once")]
+    DuplicateCollectorId(String),
+    #[error("at least one collector id is required")]
+    NoCollectors,
     #[error("sensor name is not a safe filename component: {0:?}")]
     InvalidSensorName(String),
     #[error("certificate generation failed: {0}")]
@@ -86,8 +92,33 @@ fn is_safe_path_component(value: &str) -> bool {
 /// client leaf (CN = `collector_id`) signed by that CA, writing all five PEM files
 /// into `out`. Key files (`gateway.key`, `<collector_id>.key`) are written `0600`.
 pub fn provision(out: &Path, gateway_dns: &str, collector_id: &str) -> Result<(), ProvisionError> {
-    if !is_safe_path_component(collector_id) {
-        return Err(ProvisionError::InvalidCollectorId(collector_id.to_string()));
+    provision_collectors(out, gateway_dns, &[collector_id])
+}
+
+/// Like [`provision`], for a fleet: one CA and one gateway leaf, then a client leaf for each id in
+/// `collector_ids`. The CA key is still never written, so all collectors that will ever trust this
+/// CA have to be named in this one call; adding or cutting off a collector later means minting a
+/// new CA and reinstalling the files on every host. Every id is checked before the first file is
+/// written, so a bad id leaves `out` untouched.
+pub fn provision_collectors(
+    out: &Path,
+    gateway_dns: &str,
+    collector_ids: &[&str],
+) -> Result<(), ProvisionError> {
+    if collector_ids.is_empty() {
+        return Err(ProvisionError::NoCollectors);
+    }
+    for (i, id) in collector_ids.iter().enumerate() {
+        if !is_safe_path_component(id) {
+            return Err(ProvisionError::InvalidCollectorId((*id).to_string()));
+        }
+        // `<id>.crt` / `<id>.key` must not land on the CA's or the gateway's own files.
+        if matches!(*id, "ca" | "gateway") {
+            return Err(ProvisionError::ReservedCollectorId((*id).to_string()));
+        }
+        if collector_ids[..i].contains(id) {
+            return Err(ProvisionError::DuplicateCollectorId((*id).to_string()));
+        }
     }
 
     let ca_key = KeyPair::generate()?;
@@ -113,20 +144,22 @@ pub fn provision(out: &Path, gateway_dns: &str, collector_id: &str) -> Result<()
     let gateway_key_path = out.join("gateway.key");
     write(gateway_key_path, gateway_key.serialize_pem(), 0o600)?;
 
-    let collector_key = KeyPair::generate()?;
-    let mut collector_params = CertificateParams::new(Vec::<String>::new())?;
-    collector_params.distinguished_name = DistinguishedName::new();
-    collector_params
-        .distinguished_name
-        .push(DnType::CommonName, collector_id);
-    let collector_cert = collector_params.signed_by(&collector_key, &issuer)?;
-    write(
-        out.join(format!("{collector_id}.crt")),
-        collector_cert.pem(),
-        0o644,
-    )?;
-    let collector_key_path = out.join(format!("{collector_id}.key"));
-    write(collector_key_path, collector_key.serialize_pem(), 0o600)?;
+    for collector_id in collector_ids {
+        let collector_key = KeyPair::generate()?;
+        let mut collector_params = CertificateParams::new(Vec::<String>::new())?;
+        collector_params.distinguished_name = DistinguishedName::new();
+        collector_params
+            .distinguished_name
+            .push(DnType::CommonName, *collector_id);
+        let collector_cert = collector_params.signed_by(&collector_key, &issuer)?;
+        write(
+            out.join(format!("{collector_id}.crt")),
+            collector_cert.pem(),
+            0o644,
+        )?;
+        let collector_key_path = out.join(format!("{collector_id}.key"));
+        write(collector_key_path, collector_key.serialize_pem(), 0o600)?;
+    }
 
     Ok(())
 }

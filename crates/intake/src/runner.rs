@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::converter::convert_event;
+use crate::converter::{convert_event, stamp_collector};
 use crate::quarantine::{Quarantine, QuarantinedLine};
 use chrono::{DateTime, Utc};
 use core_scoring::{EventInput, append_events};
@@ -454,7 +454,7 @@ impl IntakeRunner {
 
         for (index, line) in lines.iter().enumerate() {
             bytes_read += line.len();
-            let event: SensorEvent = match serde_json::from_str(line) {
+            let mut event: SensorEvent = match serde_json::from_str(line) {
                 Ok(event) => event,
                 Err(e) => {
                     tracing::warn!(
@@ -558,6 +558,14 @@ impl IntakeRunner {
             if self.probe_sources.contains(&event.source_ip) {
                 probes.push((index, event.sensor));
                 continue;
+            }
+
+            // A log bound to no sensor is one collector's spool and its label is the collector's
+            // id (see `stats_key`), so the ledger keeps which collector saw the attacker. Stamped
+            // over whatever the line claims, before conversion so the metadata checks and the hash
+            // chain cover it.
+            if origin::bound_sensor(&self.sensor_name).is_none() {
+                stamp_collector(&mut event, &self.sensor_name);
             }
 
             let input = match convert_event(event) {

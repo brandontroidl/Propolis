@@ -355,6 +355,56 @@ async fn a_collector_stream_carries_every_known_sensor_and_no_unknown_one(pool: 
     assert_untouched(&pool, VICTIM).await;
 }
 
+/// The ledger records which collector a row came from, taken from the spool's label. A line that
+/// names another collector in its own metadata does not move it, and a sensor on the control
+/// plane itself (a log bound to a sensor) carries no collector key.
+#[sqlx::test(migrations = false)]
+async fn a_collector_row_records_its_spool_label_and_a_local_row_records_none(pool: PgPool) {
+    migrate(&pool).await;
+    let collected = |ip: &str, claimed: Option<&str>| {
+        let mut event = SensorEvent {
+            authenticated: true,
+            ..line(ip, "ssh", SIGNAL_HONEYPOT_COMMAND_EXEC)
+        };
+        if let Some(claimed) = claimed {
+            event.metadata = serde_json::json!({ "collector": claimed });
+        }
+        event
+    };
+    let honest = "203.0.113.61";
+    let forging = "203.0.113.62";
+    let local = "203.0.113.63";
+
+    let result = ingest(
+        &pool,
+        "dallas",
+        &[collected(honest, None), collected(forging, Some("miami"))],
+    )
+    .await;
+    assert_eq!((result.ingested, result.rejected), (2, 0));
+    let result = ingest(&pool, "ssh", &[collected(local, None)]).await;
+    assert_eq!((result.ingested, result.rejected), (1, 0));
+
+    let collector_of = |ip: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("SELECT metadata->>'collector' AS c FROM event WHERE source_ip = $1::inet")
+                .bind(ip)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+                .get::<Option<String>, _>("c")
+        }
+    };
+    assert_eq!(collector_of(honest).await.as_deref(), Some("dallas"));
+    assert_eq!(
+        collector_of(forging).await.as_deref(),
+        Some("dallas"),
+        "the line's own claim must not name another collector"
+    );
+    assert_eq!(collector_of(local).await, None);
+}
+
 /// A probe line is not evidence, but its sensor name decides which listener is marked reachable.
 /// The catchall log must not be able to keep the ssh listener's row green.
 #[sqlx::test(migrations = false)]

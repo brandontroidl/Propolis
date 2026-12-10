@@ -719,9 +719,13 @@ Each of these is a defect or an unbuilt part of the split, not a setup mistake.
   `intake-stalled` fires only when intake falls behind a file it can read
   (`crates/propolis/src/ops_alert/monitor.rs#default_conditions`,
   `crates/propolis/src/ops_alert/conditions/intake.rs#IntakeStalled`).
-- The ledger does not record which collector an event came from, and the fleet pane matches probe
-  lines and event age by sensor name, so two collectors running the same sensor cannot be told
-  apart there (`crates/fleet/src/store.rs#confirm_sensor`, `crates/console/src/routes/fleet.rs`).
+- Each event from a collector carries `metadata.collector`, the id the gateway took from the
+  collector's certificate (`crates/intake/src/converter.rs#stamp_collector`), so the ledger can
+  tell sites apart; a line cannot name another collector, because the stamp replaces any such
+  value. Events from before this change, and from sensors on the control plane itself, have no
+  key. The fleet pane still matches probe lines and event age by sensor name, so two collectors
+  running the same sensor cannot be told apart there (`crates/fleet/src/store.rs#confirm_sensor`,
+  `crates/console/src/routes/fleet.rs`).
 - The origin policy separates the sensors of a collector from each other, `sensor_stats` lines
   included, only once the collector runs a shipper from this release (see
   [Upgrading](#upgrading)), and never the collector from the control plane. The shipper runs on the collector and the batch it sends carries no record

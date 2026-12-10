@@ -109,6 +109,20 @@ fn convert_folded(event: SensorEvent) -> Result<EventInput, ConvertError> {
     Ok(input)
 }
 
+/// Metadata key that names the collector an event arrived through.
+pub const COLLECTOR_KEY: &str = "collector";
+
+/// Records which collector a line came from, as `metadata.collector`. The value is the label of the
+/// spool the line was read from, which the gateway chose from the collector's client certificate;
+/// nothing in the line takes part. A `collector` key the sensor wrote is replaced, so a compromised
+/// collector cannot name another one. A `metadata` that is not an object is left alone, as
+/// `fold_sample_metadata` leaves it. Events from a sensor on the control plane itself carry no key.
+pub fn stamp_collector(event: &mut SensorEvent, collector: &str) {
+    if let Value::Object(map) = &mut event.metadata {
+        map.insert(COLLECTOR_KEY.into(), collector.into());
+    }
+}
+
 /// Folds a captured-sample reference into an event's metadata object under `sample_sha256`,
 /// `sample_size`, and `sample_orig_name`, preserving whatever fields the sensor already put
 /// there. No sample, or a `metadata` that is not a JSON object, passes through unchanged.

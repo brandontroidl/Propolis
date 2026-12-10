@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Events record which collector saw them** - intake stamps `metadata.collector` on every event read
+  from a collector's spool, using the spool's label (the id the gateway took from the client
+  certificate), replacing any value the line carried. Events from sensors on the control plane have
+  no key, and older events are not backfilled
+  (`crates/intake/src/converter.rs#stamp_collector`, `crates/intake/src/runner.rs`,
+  `docs/operations/split-deployment.md`).
 - **`provision-certs` issues certificates for several collectors in one run** -
   `provision-certs <out> <gateway-dns> <collector-id>...` mints one CA, one gateway certificate and a
   certificate per collector, so a fleet of collectors can share a gateway. The CA key is still never

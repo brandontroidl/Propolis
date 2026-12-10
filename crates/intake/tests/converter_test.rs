@@ -1,5 +1,5 @@
 use core_scoring::EventInput;
-use intake::converter::{ConvertError, convert_event};
+use intake::converter::{COLLECTOR_KEY, ConvertError, convert_event, stamp_collector};
 use sensor_wire::*;
 
 /// The converted event alone; these tests are about it, not about a reply's text (see
@@ -137,4 +137,31 @@ fn all_sensor_wire_constants_convert_successfully() {
         let result = convert(event);
         assert!(result.is_ok(), "failed to convert signal: {signal}");
     }
+}
+
+#[test]
+fn stamp_collector_adds_the_key_and_it_reaches_the_converted_metadata() {
+    let mut event = sample_wire_event();
+    stamp_collector(&mut event, "dallas");
+    let input = convert(event).unwrap();
+    assert_eq!(input.metadata[COLLECTOR_KEY], "dallas");
+    // What the sensor wrote alongside it is untouched.
+    assert_eq!(input.metadata["command"], "uname -a");
+}
+
+#[test]
+fn stamp_collector_replaces_a_collector_the_line_claims() {
+    let mut event = sample_wire_event();
+    event.metadata = serde_json::json!({ COLLECTOR_KEY: "miami", "command": "id" });
+    stamp_collector(&mut event, "dallas");
+    assert_eq!(event.metadata[COLLECTOR_KEY], "dallas");
+    assert_eq!(event.metadata["command"], "id");
+}
+
+#[test]
+fn stamp_collector_leaves_metadata_that_is_not_an_object_alone() {
+    let mut event = sample_wire_event();
+    event.metadata = serde_json::json!(["not", "an", "object"]);
+    stamp_collector(&mut event, "dallas");
+    assert_eq!(event.metadata, serde_json::json!(["not", "an", "object"]));
 }

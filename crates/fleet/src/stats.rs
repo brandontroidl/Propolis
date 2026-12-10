@@ -113,6 +113,45 @@ impl SensorStatsRow {
     }
 }
 
+/// How long one collector has been silent: its sensors' newest line, as of `now`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectorAge {
+    /// The collector part of the rows' keys (the label itself, or its cut form for a long one;
+    /// see [`collector_key`]).
+    pub collector: String,
+    /// Seconds since the newest line of ANY of the collector's sensors, by the sensor's own
+    /// timestamp ([`SensorStatsRow::age_seconds`]).
+    pub age_secs: i64,
+    /// How many sensor rows the collector has.
+    pub sensors: usize,
+}
+
+/// One entry per collector that has a row, by collector name. A row stored under a bare sensor
+/// name is a sensor on this node and belongs to no collector, so it is not counted. A collector is
+/// as recent as its most recent sensor: one sensor quiet among live ones is the stale-row case
+/// (`SensorStatsRow::is_stale`), not a collector that has stopped reporting.
+pub fn collector_ages(rows: &[SensorStatsRow], now: DateTime<Utc>) -> Vec<CollectorAge> {
+    let mut by_collector: std::collections::BTreeMap<&str, (i64, usize)> =
+        std::collections::BTreeMap::new();
+    for row in rows {
+        let (Some(collector), _) = split_key(&row.sensor) else {
+            continue;
+        };
+        let age = row.age_seconds(now);
+        let entry = by_collector.entry(collector).or_insert((age, 0));
+        entry.0 = entry.0.min(age);
+        entry.1 += 1;
+    }
+    by_collector
+        .into_iter()
+        .map(|(collector, (age_secs, sensors))| CollectorAge {
+            collector: collector.to_string(),
+            age_secs,
+            sensors,
+        })
+        .collect()
+}
+
 /// Stores `row` unless the table already holds a newer line for the sensor. Returns whether it was
 /// applied. The guard is in the statement, so two intake writers cannot move a row backwards.
 pub async fn upsert(pool: &PgPool, row: &SensorStatsRow) -> Result<bool, sqlx::Error> {
@@ -196,6 +235,53 @@ mod tests {
             budget_high_water: 0,
             budget_refused: 0,
         }
+    }
+
+    fn keyed(key: &str, reported: &str) -> SensorStatsRow {
+        SensorStatsRow {
+            sensor: key.into(),
+            ..row(reported)
+        }
+    }
+
+    #[test]
+    fn a_collector_is_as_recent_as_its_newest_sensor() {
+        let now: DateTime<Utc> = "2026-10-09T01:00:00Z".parse().unwrap();
+        let rows = [
+            keyed("dallas/ssh", "2026-10-09T00:00:00Z"),
+            keyed("dallas/telnet", "2026-10-09T00:59:00Z"),
+            keyed("miami/ssh", "2026-10-09T00:30:00Z"),
+        ];
+        assert_eq!(
+            collector_ages(&rows, now),
+            [
+                CollectorAge {
+                    collector: "dallas".into(),
+                    age_secs: 60,
+                    sensors: 2
+                },
+                CollectorAge {
+                    collector: "miami".into(),
+                    age_secs: 1800,
+                    sensors: 1
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sensor_on_this_node_belongs_to_no_collector() {
+        let now: DateTime<Utc> = "2026-10-09T01:00:00Z".parse().unwrap();
+        let rows = [keyed("ssh", "2026-10-09T00:00:00Z")];
+        assert!(collector_ages(&rows, now).is_empty());
+        assert!(collector_ages(&[], now).is_empty());
+    }
+
+    #[test]
+    fn a_future_dated_line_reads_as_fresh_not_negative() {
+        let now: DateTime<Utc> = "2026-10-09T01:00:00Z".parse().unwrap();
+        let rows = [keyed("dallas/ssh", "2026-10-09T02:00:00Z")];
+        assert_eq!(collector_ages(&rows, now)[0].age_secs, 0);
     }
 
     #[test]

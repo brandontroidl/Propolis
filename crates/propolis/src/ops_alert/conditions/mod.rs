@@ -5,6 +5,7 @@ pub mod backlog;
 pub mod backup;
 pub mod capacity;
 pub mod chain;
+pub mod collector;
 pub mod feed;
 pub mod intake;
 pub mod intake_lag;

@@ -484,6 +484,18 @@ variables](../reference/environment-variables.md); the monitor watches (defaults
   a log (for free space, or because intake has not read it) still rewrites the file, so that case
   surfaces as `sensor-log-oversized` and a failed unit, not as this alert
   (`crates/sensor-framework/tests/deploy_test.rs#a_log_skipped_for_unread_input_still_refreshes_the_state_file_and_fails_the_run`). The thresholds of both are fixed, not `PROPOLIS_OPS_*` variables;
+- a collector gone quiet (`collector-silent`; Warning, Critical when every collector is silent;
+  `crates/propolis/src/ops_alert/conditions/collector.rs#CollectorSilent`). On a control plane fed
+  by [collectors](./split-deployment.md), a site whose host died, whose route dropped or whose
+  shipper stopped leaves no error: the ledger just stops growing for it. Every sensor writes a
+  `sensor_stats` line each minute whether or not it saw an attacker, so a collector's newest such
+  line is how long it has been silent. It fires when no sensor of a collector has reported for
+  more than ten minutes, and recovers on the next line. The page names the longest-silent
+  collectors, five at most, with how long each has been silent. It cannot see a collector that
+  never reported (no row), or a sensor that is quiet while its collector's other sensors report
+  (the fleet pane's stale row covers that). A decommissioned collector keeps its rows and pages
+  until they are deleted: `DELETE FROM sensor_stats WHERE sensor LIKE '<collector>/%'`. The
+  threshold is fixed, not a `PROPOLIS_OPS_*` variable;
 - a rotation that took unread input (`intake-rotation-loss`, Warning;
   `crates/propolis/src/ops_alert/conditions/intake.rs#IntakeRotationLoss`). When a `copytruncate`
   rotation lands while a log is unread, the tailer reads the rest from `<log>.1`

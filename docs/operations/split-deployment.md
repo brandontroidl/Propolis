@@ -715,10 +715,14 @@ Each of these is a defect or an unbuilt part of the split, not a setup mistake.
   `/var/lib/propolis/quarantine` (`PROPOLIS_QUARANTINE_DIR`), under the collector's label: the
   collector's own log is not touched, and the gateway has already acknowledged the line
   ([quarantined intake lines](health-and-observability.md#quarantined-intake-lines)).
-- Nothing alerts when a collector goes quiet, the shipper stops or the gateway is down:
-  `intake-stalled` fires only when intake falls behind a file it can read
-  (`crates/propolis/src/ops_alert/monitor.rs#default_conditions`,
-  `crates/propolis/src/ops_alert/conditions/intake.rs#IntakeStalled`).
+- `collector-silent` pages when no sensor of a collector has sent a `sensor_stats` line for ten
+  minutes, which covers a dead host, a lost route, a stopped shipper and a down gateway (all
+  collectors silent is Critical)
+  ([health and observability](health-and-observability.md),
+  `crates/propolis/src/ops_alert/conditions/collector.rs#CollectorSilent`). It cannot see a
+  collector that has never reported, and a decommissioned one pages until its `sensor_stats` rows
+  are deleted. `intake-stalled` remains the alert for an intake that falls behind a file it can
+  read (`crates/propolis/src/ops_alert/conditions/intake.rs#IntakeStalled`).
 - Each event from a collector carries `metadata.collector`, the id the gateway took from the
   collector's certificate (`crates/intake/src/converter.rs#stamp_collector`), so the ledger can
   tell sites apart; a line cannot name another collector, because the stamp replaces any such

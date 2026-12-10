@@ -401,8 +401,8 @@ impl<P: Poster> Monitor<P> {
 /// after a supervised restart.
 pub fn default_conditions() -> Vec<Box<dyn Condition>> {
     use super::conditions::{
-        backlog, backup, capacity, chain, feed, intake, intake_lag, intake_quarantine, malware,
-        sensor_log, subsystem, vendor,
+        backlog, backup, capacity, chain, collector, feed, intake, intake_lag, intake_quarantine,
+        malware, sensor_log, subsystem, vendor,
     };
     vec![
         Box::new(subsystem::SubsystemGaveUp),
@@ -422,6 +422,7 @@ pub fn default_conditions() -> Vec<Box<dyn Condition>> {
         Box::new(sensor_log::RotationStale),
         Box::new(intake::IntakeRotationLoss),
         Box::new(backup::BackupStale),
+        Box::new(collector::CollectorSilent),
     ]
 }
 
@@ -1207,7 +1208,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_conditions_are_the_seventeen_expected_ids() {
+    async fn default_conditions_are_the_eighteen_expected_ids() {
         let ids: Vec<&str> = default_conditions().iter().map(|c| c.id()).collect();
         assert_eq!(
             ids,
@@ -1229,6 +1230,7 @@ mod tests {
                 "rotation-stale",
                 "intake-rotation-loss",
                 "backup-stale",
+                "collector-silent",
             ]
         );
     }

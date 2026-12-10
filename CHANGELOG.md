@@ -4,6 +4,11 @@
 
 ### Added
 
+- **`collector-silent` ops alert** - pages when no sensor of a collector has sent a `sensor_stats`
+  line for ten minutes (Warning; Critical when every collector is silent), so a dead collector host,
+  a lost route, a stopped shipper or a down gateway no longer just stops the ledger growing for that
+  site (`crates/propolis/src/ops_alert/conditions/collector.rs`, `crates/fleet/src/stats.rs#collector_ages`,
+  `docs/operations/health-and-observability.md`).
 - **Events record which collector saw them** - intake stamps `metadata.collector` on every event read
   from a collector's spool, using the spool's label (the id the gateway took from the client
   certificate), replacing any value the line carried. Events from sensors on the control plane have

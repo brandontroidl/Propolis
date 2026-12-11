@@ -682,7 +682,8 @@ With `RUST_LOG=info`. Each message is quoted from its start, as the binaries pri
 | Gateway logs `tls handshake failed; dropping connection` with `BadSignature`; once it has events the shipper logs `shipper: ship cycle IO error; will retry next pass` with `DecryptError` on every pass | the collector's certificate and key come from a different `provision-certs` run than the gateway's `ca.crt`, while the collector's own `ca.crt` matches the gateway (it got the new `ca.crt` but kept its old certificate and key) | Install one run's files on both hosts and restart both units |
 | `shipper: ship cycle IO error; will retry next pass` about every two minutes, only while a backlog drains | the gateway closes every connection after `PROPOLIS_GATEWAY_MAX_DURATION_SECS` (120 s) | Expected; nothing is lost |
 | `shipper: this collector's chain has diverged from the gateway's` | a rebuilt collector, or lost shipper state | [Rebuild or reset](#rebuilding-a-collector) |
-| Gateway logs `gateway: batch reuses the last accepted seq with different content; acknowledged as Duplicate without storing it` (ERROR) | the shipper never saw the gateway's answer for a batch the gateway stored (a reset connection, the 60 s batch timeout, a restart), then built a different batch under the same number: more lines from the same log, the next log in the pass, or a lost or restored shipper state file. Nothing from this batch of `records` lines was stored, and the shipper has moved past all of them. When it read the same log again, the batch begins with the lines of the earlier batch under that seq, which are stored, so only the lines after those are missing; from another log, or after a lost or restored state file, all of them are. The gateway cannot tell which. `suppressed_batches` and `suppressed_records` count the further such batches since the previous line, which is logged at most once a minute per `collector_id` | On that collector, read the shipper journal just before the line for a connection error, timeout or restart, and check whether its state under `/var/lib/propolis/shipper` was deleted or restored. The shipper's next batch is rejected with `reason=HashMismatch`: reset the chain on both sides, see [Known limitations](#known-limitations). The shipper keeps its read positions, so it then sends the lines after the missing ones but never the missing ones. Once it has caught up, copy `/var/spool/propolis/gateway/<collector id>/events.jsonl` to the collector and list each sensor log's lines the spool does not hold, for example `grep -Fxv -f events.jsonl /var/log/propolis/ssh/events.jsonl`, and the same for its `.1`. Those are the missing lines, apart from any the shipper dropped with a warning (`shipper: dropping a line the origin policy refuses for this log`) and any older than a spool file emptied to reclaim space. They stay in the sensor log until it rotates past them |
+| Gateway logs `gateway: batch reuses the last accepted seq with different content; acknowledged as Duplicate without storing it` (ERROR) | the shipper never saw the gateway's answer for a batch the gateway stored, and its record of that batch is gone (its state directory was deleted or restored, or the in-flight record was deleted by hand; with the record intact the shipper resends the same batch and this does not happen), so it built a different batch under the same number: more lines from the same log, or the next log in the pass. Nothing from this batch of `records` lines was stored, and the shipper has moved past all of them. When it read the same log again, the batch begins with the lines of the earlier batch under that seq, which are stored, so only the lines after those are missing; from another log, or after a lost or restored state file, all of them are. The gateway cannot tell which. `suppressed_batches` and `suppressed_records` count the further such batches since the previous line, which is logged at most once a minute per `collector_id` | On that collector, read the shipper journal just before the line for a connection error, timeout or restart, and check whether its state under `/var/lib/propolis/shipper` was deleted or restored. The shipper's next batch is rejected with `reason=HashMismatch`: reset the chain on both sides, see [Rebuilding a collector](#rebuilding-a-collector). The shipper keeps its read positions, so it then sends the lines after the missing ones but never the missing ones. Once it has caught up, copy `/var/spool/propolis/gateway/<collector id>/events.jsonl` to the collector and list each sensor log's lines the spool does not hold, for example `grep -Fxv -f events.jsonl /var/log/propolis/ssh/events.jsonl`, and the same for its `.1`. Those are the missing lines, apart from any the shipper dropped with a warning (`shipper: dropping a line the origin policy refuses for this log`) and any older than a spool file emptied to reclaim space. They stay in the sensor log until it rotates past them |
+| `shipper: a batch was sent and never acknowledged, and its log no longer yields the same lines` (the shipper then stops), or `shipper: an unacknowledged batch belongs to a log that is no longer configured` (it refuses to start) | a batch was in flight when the connection or the shipper died, and its log was rotated, truncated or removed from `PROPOLIS_SHIPPER_SENSOR_LOGS` before it could be resent | Put the log back, or delete `<collector id>.inflight.json` in `/var/lib/propolis/shipper/state`: the gateway may hold that batch (its lines ship again) or may never have received it (they are lost); see [Known limitations](#known-limitations) |
 | `shipper: gateway rejected a batch` with `reason=SeqGap` or `reason=HashMismatch` | the gateway's state was lost or restored from an older backup, or the shipper's state was lost when the gateway had accepted exactly one batch | Reset the chain on both sides |
 | `shipper: gateway rejected a batch` with `reason=Oversize` | a blank line in a sensor log: the gateway refuses an empty record | Not cleared by a reset or restart; see [Known limitations](#known-limitations) |
 | Spool file grows, nothing is ingested | the running `propolis` does not have the `propolis-gateway` group, or `PROPOLIS_SENSOR_LOGS` names another path | Step 5.3's checks; steps 3.4 to 3.6 |
@@ -712,23 +713,22 @@ Each of these is a defect or an unbuilt part of the split, not a setup mistake.
   (`crates/shipper/src/client.rs#ship_cycle`).
 - Delivery is at least once, and a line delivered twice becomes a second event row; the dedup
   window only keeps it from adding score (`crates/core-scoring/src/scoring/constants.rs#DEDUP_WINDOW_SECONDS`).
-- One case is not at least once: a lost acknowledgement can cost lines. If the gateway stored a
-  batch and the shipper never saw the answer (a reset connection, the 60 s batch timeout, a
-  restart in between), nothing records which batch was in flight. The sequence number is shared
-  by every log on the collector, so whatever batch the shipper builds next takes that number:
-  the same log read again, now with more lines if the first batch was not full, or, on a
-  collector with more than one sensor, the next log in the pass. The gateway answers `Duplicate`
-  on the sequence number alone, the shipper takes that as confirmation of the batch it just
-  built, and that log's cursor moves past lines the gateway never received: up to a whole batch
-  (15 lines) of another log. They are not shipped. The gateway cannot take them, since its answer
-  must stay the same, but when the new batch's content differs from the one it stored it logs an
-  ERROR for it and counts it (`crates/gateway/src/verify.rs#GatewaySink::reused_seq_counts`; see
-  [Troubleshooting](#troubleshooting)). It keeps only the last accepted batch's hash, so a reused
-  older number cannot be told from a resend and stays silent. The batch
-  after that is rejected with `reason=HashMismatch`, because the two sides no longer agree on
-  the last batch, and the shipper stops until the collector is resynced
-  (`crates/shipper/src/client.rs#ship_cycle`, `crates/shipper/src/main.rs#run_ship_loop`,
-  `crates/gateway/src/verify.rs#GatewaySink`).
+- A lost acknowledgement costs nothing while the shipper's state is intact. Before it first sends a
+  batch the shipper writes down which log it came from, how many lines it read and its hash
+  (`<collector id>.inflight.json` in its state directory, `/var/lib/propolis/shipper/state`). If
+  the answer never arrives (a reset connection, the 60 s batch timeout, a restart), that batch
+  keeps the sequence number: no other log builds a batch until its own log has rebuilt exactly
+  those lines, and the gateway's `Duplicate` then proves it holds them
+  (`crates/shipper/src/client.rs#ship_cycle`, `crates/shipper/src/state.rs#InFlight`).
+  Two cases stop the shipper instead of guessing, each with an error naming the record: the log
+  was rotated or truncated in between, so the batch cannot be rebuilt
+  (`StopReason::InFlightLost`), or the log is no longer in `PROPOLIS_SHIPPER_SENSOR_LOGS`, which
+  stops it at start. Deleting the record is the operator's decision: the gateway may already hold
+  those lines (they ship again) or may never have received them (they are lost). A record that
+  cannot be parsed also stops the shipper at start, rather than being ignored. The residual is a
+  deleted or lost state directory, which loses the record with it; the gateway's
+  `batch reuses the last accepted seq` error is how that shows (see
+  [Troubleshooting](#troubleshooting)).
 - A line the control plane's database refuses is quarantined on the control plane, in
   `/var/lib/propolis/quarantine` (`PROPOLIS_QUARANTINE_DIR`), under the collector's label: the
   collector's own log is not touched, and the gateway has already acknowledged the line

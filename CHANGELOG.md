@@ -61,6 +61,15 @@
 
 ### Fixed
 
+- **Shipper no longer loses lines after a lost acknowledgement** - the shipper records each batch
+  (log, lines read, hash) on disk before sending it. After a lost ack that batch keeps its sequence
+  number: no other log builds a batch until its own log has rebuilt exactly those lines, so the
+  gateway's `Duplicate` proves it holds them. Previously a batch rebuilt under the same number was
+  taken for the stored one and up to 15 lines were skipped. A batch its log can no longer reproduce
+  stops the shipper with an error instead of guessing
+  (`crates/shipper/src/client.rs#ship_cycle`, `crates/shipper/src/state.rs#InFlight`,
+  `docs/operations/split-deployment.md`).
+
 - **The console's phone layout is compact** - the masthead no longer stays pinned (it took about a
   fifth of the screen on every page) and drops the quick-search field for the Search tab, the
   dashboard's status band is a two-column grid with the review count on its own line, a Recent

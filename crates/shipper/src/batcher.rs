@@ -51,6 +51,9 @@ pub struct NextBatch {
     pub batch: Option<Batch>,
     /// Lines read and left out because the origin policy refused them for this log.
     pub refused: u64,
+    /// Lines the tailer returned for this call, whether shipped or left out. Reading this many
+    /// from the same offset again rebuilds the same batch (see `state::InFlight`).
+    pub lines_read: usize,
 }
 
 /// Why [`admit`] refused a line.
@@ -149,10 +152,12 @@ impl Batcher {
         let n = max_records.min(MAX_RECORDS_FRAME_SAFE);
         let lines = tailer.read_batch(n);
         let mut refused = 0u64;
+        let lines_read = lines.len();
         if lines.is_empty() {
             return NextBatch {
                 batch: None,
                 refused,
+                lines_read,
             };
         }
 
@@ -207,12 +212,14 @@ impl Batcher {
             return NextBatch {
                 batch: None,
                 refused,
+                lines_read,
             };
         }
 
         NextBatch {
             batch: Some(Batch::new(last_seq + 1, last_hash, records)),
             refused,
+            lines_read,
         }
     }
 }

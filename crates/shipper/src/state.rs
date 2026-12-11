@@ -76,23 +76,89 @@ impl ConfirmedState {
     /// before any filesystem access.
     pub fn store(&self, dir: &Path, key: &str) -> io::Result<()> {
         let final_path = safe_state_file_path(dir, key)?;
-        std::fs::create_dir_all(dir)?;
-
-        let tmp_path = dir.join(format!("{key}.tmp"));
         let json = serde_json::to_vec(self).map_err(io::Error::other)?;
-
-        let mut tmp_file = File::create(&tmp_path)?;
-        tmp_file.write_all(&json)?;
-        tmp_file.sync_all()?;
-        drop(tmp_file);
-
-        std::fs::rename(&tmp_path, &final_path)?;
-
-        let dir_handle = File::open(dir)?;
-        dir_handle.sync_all()?;
+        write_atomic(dir, &final_path, &format!("{key}.tmp"), &json)?;
 
         Ok(())
     }
+}
+
+/// The batch the shipper has built and is about to send, written to disk before the first send.
+///
+/// The gateway answers a repeated sequence number with `Duplicate` by number alone, so after a
+/// lost acknowledgement the shipper cannot tell whether the gateway holds the batch it sent or
+/// some other batch built later under the same number. Recording what was sent lets the next pass
+/// rebuild exactly that batch first: the same log, the same number of lines read, and a hash that
+/// must match. Then a `Duplicate` is proof the gateway holds those lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InFlight {
+    /// The `PROPOLIS_SHIPPER_SENSOR_LOGS` name of the log the batch was read from.
+    pub label: String,
+    pub seq: u64,
+    pub prev_batch_hash: [u8; 32],
+    /// Lines the tailer returned for this batch, including any the origin policy dropped.
+    pub lines_read: usize,
+    pub batch_hash: [u8; 32],
+}
+
+impl InFlight {
+    /// The record for `key`, if one is on disk and still describes the next batch: its number is
+    /// the one after `confirmed`'s and it chains from `confirmed`'s hash. Anything else is left
+    /// over from a batch that was confirmed or abandoned since, and is ignored. A file that is
+    /// present but unreadable or not valid is an error, never "no record": ignoring it would
+    /// reopen the loss this record exists to prevent.
+    pub fn load(dir: &Path, key: &str, confirmed: &ConfirmedState) -> io::Result<Option<Self>> {
+        let path = inflight_path(dir, key)?;
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let record: Self = serde_json::from_slice(&bytes).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a valid in-flight record: {e}", path.display()),
+            )
+        })?;
+        let current = record.seq == confirmed.last_seq + 1
+            && record.prev_batch_hash == confirmed.last_batch_hash;
+        Ok(current.then_some(record))
+    }
+
+    /// Persists the record atomically (temp file, fsync, rename, fsync of the directory).
+    pub fn store(&self, dir: &Path, key: &str) -> io::Result<()> {
+        let json = serde_json::to_vec(self).map_err(io::Error::other)?;
+        write_atomic(
+            dir,
+            &inflight_path(dir, key)?,
+            &format!("{key}.inflight.tmp"),
+            &json,
+        )
+    }
+
+    /// Removes the record once its batch is confirmed. A record that cannot be removed is
+    /// harmless: it no longer matches the confirmed state, so [`InFlight::load`] ignores it.
+    pub fn clear(dir: &Path, key: &str) {
+        if let Ok(path) = inflight_path(dir, key) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn inflight_path(dir: &Path, key: &str) -> io::Result<PathBuf> {
+    safe_state_file_path(dir, key)?;
+    Ok(dir.join(format!("{key}.inflight.json")))
+}
+
+fn write_atomic(dir: &Path, final_path: &Path, tmp_name: &str, bytes: &[u8]) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let tmp_path = dir.join(tmp_name);
+    let mut tmp_file = File::create(&tmp_path)?;
+    tmp_file.write_all(bytes)?;
+    tmp_file.sync_all()?;
+    drop(tmp_file);
+    std::fs::rename(&tmp_path, final_path)?;
+    File::open(dir)?.sync_all()
 }
 
 /// Validates `key` as a safe single path component and returns the state file path
@@ -172,5 +238,53 @@ mod tests {
             .filter_map(|e| e.ok())
             .collect();
         assert!(entries.is_empty());
+    }
+
+    fn record(seq: u64, prev: [u8; 32]) -> InFlight {
+        InFlight {
+            label: "ssh".into(),
+            seq,
+            prev_batch_hash: prev,
+            lines_read: 7,
+            batch_hash: [9u8; 32],
+        }
+    }
+
+    #[test]
+    fn an_in_flight_record_round_trips_and_is_current_only_for_the_next_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let confirmed = ConfirmedState {
+            last_seq: 4,
+            last_batch_hash: [3u8; 32],
+        };
+        let rec = record(5, [3u8; 32]);
+        rec.store(dir.path(), "k").unwrap();
+        assert_eq!(
+            InFlight::load(dir.path(), "k", &confirmed).unwrap(),
+            Some(rec)
+        );
+        // Confirmed since (the record's batch is now the last confirmed one): ignored.
+        let moved_on = ConfirmedState {
+            last_seq: 5,
+            last_batch_hash: [9u8; 32],
+        };
+        assert_eq!(InFlight::load(dir.path(), "k", &moved_on).unwrap(), None);
+        // Same number, different chain: ignored.
+        let other_chain = ConfirmedState {
+            last_seq: 4,
+            last_batch_hash: [1u8; 32],
+        };
+        assert_eq!(InFlight::load(dir.path(), "k", &other_chain).unwrap(), None);
+    }
+
+    #[test]
+    fn a_corrupt_in_flight_record_is_an_error_and_a_missing_one_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let confirmed = ConfirmedState::fresh();
+        assert_eq!(InFlight::load(dir.path(), "k", &confirmed).unwrap(), None);
+        std::fs::write(dir.path().join("k.inflight.json"), b"{not json").unwrap();
+        assert!(InFlight::load(dir.path(), "k", &confirmed).is_err());
+        InFlight::clear(dir.path(), "k");
+        assert_eq!(InFlight::load(dir.path(), "k", &confirmed).unwrap(), None);
     }
 }

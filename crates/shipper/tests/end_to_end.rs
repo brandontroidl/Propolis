@@ -548,3 +548,193 @@ async fn a_line_refused_for_its_log_never_reaches_the_gateway_spool_and_the_cycl
     let spooled = std::fs::read_to_string(&spool_path).expect("read spool again");
     assert_eq!(spooled, format!("{honest}\n{forged_upload}\n"));
 }
+
+/// Sends `lines` from `log` as seq 1 over a real connection and records the in-flight batch, then
+/// drops the tailer without persisting its cursor: what is left behind when the gateway stored a
+/// batch and its acknowledgement never reached the shipper.
+async fn send_and_lose_the_ack(
+    certs: &Certs,
+    addr: SocketAddr,
+    log: &Path,
+    cursor_dir: &Path,
+    state_dir: &Path,
+    label: &str,
+) {
+    let mut tailer = LogTailer::new(log.to_path_buf(), cursor_dir.to_path_buf());
+    let next = shipper::batcher::Batcher::next_batch(&mut tailer, label, 0, ZERO_HASH, 16);
+    let batch = next.batch.expect("a batch");
+    shipper::state::InFlight {
+        label: label.to_string(),
+        seq: batch.seq,
+        prev_batch_hash: batch.prev_batch_hash,
+        lines_read: next.lines_read,
+        batch_hash: batch.batch_hash,
+    }
+    .store(state_dir, COLLECTOR_ID)
+    .expect("record in-flight");
+    let mut stream = ShipperClient::connect(addr, client_tls(certs), GATEWAY_DNS)
+        .await
+        .expect("connect");
+    let ack = ShipperClient::send_batch(&mut stream, &encode_frame(&batch))
+        .await
+        .expect("send");
+    assert_eq!(ack.status, AckStatus::Accepted, "the gateway stores it");
+}
+
+/// The lost-acknowledgement loss, closed. The gateway stored seq 1 (two ssh lines); the shipper
+/// never saw the answer, the ssh log has grown, and another log is polled first. Before the
+/// in-flight record, the telnet log would build seq 1 itself, take the gateway's `Duplicate` for
+/// its own, and have its line dropped. Now telnet waits, ssh resends exactly its two lines, and
+/// every line reaches the spool once.
+#[tokio::test]
+async fn a_lost_ack_loses_no_line_of_another_log_and_resends_exactly_the_stored_batch() {
+    let cert_dir = tempfile::tempdir().unwrap();
+    let certs = mint_certs(cert_dir.path());
+    let gateway_state = tempfile::tempdir().unwrap();
+    let spool = tempfile::tempdir().unwrap();
+    let addr = start_gateway(
+        &certs,
+        gateway_state.path().to_path_buf(),
+        spool.path().to_path_buf(),
+    )
+    .await;
+
+    let sensors = tempfile::tempdir().unwrap();
+    let cursors = sensors.path().join("cursors");
+    let ssh_log = sensors.path().join("ssh.jsonl");
+    let telnet_log = sensors.path().join("telnet.jsonl");
+    std::fs::write(
+        &ssh_log,
+        "{\"sensor\":\"ssh\",\"n\":1}\n{\"sensor\":\"ssh\",\"n\":2}\n",
+    )
+    .unwrap();
+    std::fs::write(&telnet_log, "{\"sensor\":\"telnet\",\"n\":1}\n").unwrap();
+    let state = tempfile::tempdir().unwrap();
+
+    send_and_lose_the_ack(&certs, addr, &ssh_log, &cursors, state.path(), "ssh").await;
+    // The ssh log grows before the shipper comes back.
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&ssh_log)
+        .unwrap()
+        .write_all(b"{\"sensor\":\"ssh\",\"n\":3}\n")
+        .unwrap();
+
+    // The restarted shipper polls telnet first.
+    let mut telnet = LogTailer::new(telnet_log.clone(), cursors.clone());
+    let mut ssh = LogTailer::new(ssh_log.clone(), cursors.clone());
+    for (label, tailer) in [("telnet", &mut telnet), ("ssh", &mut ssh)] {
+        let mut stream = ShipperClient::connect(addr, client_tls(&certs), GATEWAY_DNS)
+            .await
+            .unwrap();
+        let report = ship_cycle(
+            &mut stream,
+            tailer,
+            label,
+            state.path(),
+            COLLECTOR_ID,
+            16,
+            retry_policy(),
+        )
+        .await
+        .unwrap();
+        assert!(report.stopped.is_none(), "{label}: {:?}", report.stopped);
+        if label == "telnet" {
+            assert_eq!(
+                report.batches_shipped, 0,
+                "telnet must wait for ssh's batch"
+            );
+        }
+    }
+    // One more pass for telnet now that nothing is in flight.
+    let mut stream = ShipperClient::connect(addr, client_tls(&certs), GATEWAY_DNS)
+        .await
+        .unwrap();
+    ship_cycle(
+        &mut stream,
+        &mut telnet,
+        "telnet",
+        state.path(),
+        COLLECTOR_ID,
+        16,
+        retry_policy(),
+    )
+    .await
+    .unwrap();
+
+    let spooled =
+        std::fs::read_to_string(spool.path().join(COLLECTOR_ID).join("events.jsonl")).unwrap();
+    let mut lines: Vec<&str> = spooled.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "{\"sensor\":\"ssh\",\"n\":1}",
+            "{\"sensor\":\"ssh\",\"n\":2}",
+            "{\"sensor\":\"ssh\",\"n\":3}",
+            "{\"sensor\":\"telnet\",\"n\":1}",
+        ],
+        "each line exactly once"
+    );
+    let confirmed = shipper::state::ConfirmedState::load(state.path(), COLLECTOR_ID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(confirmed.last_seq, 3);
+    assert!(
+        !state
+            .path()
+            .join(format!("{COLLECTOR_ID}.inflight.json"))
+            .exists(),
+        "the record is cleared once confirmed"
+    );
+}
+
+/// If the log cannot reproduce the unanswered batch (here it was truncated), the shipper stops
+/// instead of guessing, and sends nothing under that seq.
+#[tokio::test]
+async fn an_unanswered_batch_that_its_log_cannot_reproduce_stops_the_cycle() {
+    let cert_dir = tempfile::tempdir().unwrap();
+    let certs = mint_certs(cert_dir.path());
+    let gateway_state = tempfile::tempdir().unwrap();
+    let spool = tempfile::tempdir().unwrap();
+    let addr = start_gateway(
+        &certs,
+        gateway_state.path().to_path_buf(),
+        spool.path().to_path_buf(),
+    )
+    .await;
+    let sensors = tempfile::tempdir().unwrap();
+    let cursors = sensors.path().join("cursors");
+    let ssh_log = sensors.path().join("ssh.jsonl");
+    std::fs::write(
+        &ssh_log,
+        "{\"sensor\":\"ssh\",\"n\":1}\n{\"sensor\":\"ssh\",\"n\":2}\n",
+    )
+    .unwrap();
+    let state = tempfile::tempdir().unwrap();
+
+    send_and_lose_the_ack(&certs, addr, &ssh_log, &cursors, state.path(), "ssh").await;
+    std::fs::write(&ssh_log, "{\"sensor\":\"ssh\",\"n\":9}\n").unwrap();
+
+    let mut ssh = LogTailer::new(ssh_log.clone(), cursors.clone());
+    let mut stream = ShipperClient::connect(addr, client_tls(&certs), GATEWAY_DNS)
+        .await
+        .unwrap();
+    let report = ship_cycle(
+        &mut stream,
+        &mut ssh,
+        "ssh",
+        state.path(),
+        COLLECTOR_ID,
+        16,
+        retry_policy(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.stopped, Some(StopReason::InFlightLost { seq: 1 }));
+    assert_eq!(report.batches_shipped, 0);
+    let spooled =
+        std::fs::read_to_string(spool.path().join(COLLECTOR_ID).join("events.jsonl")).unwrap();
+    assert_eq!(spooled.lines().count(), 2, "nothing further was sent");
+}

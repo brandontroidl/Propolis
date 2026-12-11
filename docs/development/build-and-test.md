@@ -129,7 +129,7 @@ is not reserved. The `review` crate's `test-public-ranges` feature
 Counted by `#[test]` / `#[tokio::test]` / `#[sqlx::test]` attributes. "Unit" = under
 `crates/<c>/src/` (`#[cfg(test)]`); "integration" = under `crates/<c>/tests/`.
 
-- **Total: 5250 test functions** (3056 unit + 2194 integration).
+- **Total: 5254 test functions** (3058 unit + 2196 integration).
 - **DB-backed (`sqlx::test`): 578** - console 268, review 155, core-scoring 53, intake 44, propolis 26, feed 23, fleet 9. These provision a fresh database per test.
 - **Ignored: exactly 3.** `live_forward_confirmed_reverse_lookup_of_a_stable_public_ip`
   in `crates/console/src/rdns.rs`, a live reverse-lookup test `#[ignore]`d so the
@@ -188,9 +188,9 @@ Per-crate breakdown:
 | sensor-telnet | 53 | 68 | arrival, echo_loader, env_strict, infected_hold, integration, probe_payload, session_memory_limit, shell_cost, shell_cpu, shutdown_tracking |
 | sensor-tftp | 37 | 45 | arrival, env_strict, integration, logging, shutdown |
 | sensor-wire | 33 | 0 | - |
-| shipper | 4 | 38 | acceptance, audit_regressions, batcher, config, end_to_end, logging, stalled_gateway |
+| shipper | 6 | 40 | acceptance, audit_regressions, batcher, config, end_to_end, logging, stalled_gateway |
 | watch | 16 | 23 | config, read_only, status, stream |
-| **Total** | **3056** | **2194** | |
+| **Total** | **3058** | **2196** | |
 
 ### Test styles by layer
 

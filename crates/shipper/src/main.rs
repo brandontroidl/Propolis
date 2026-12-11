@@ -102,6 +102,29 @@ async fn main() {
         }
     };
 
+    // An unanswered batch owns the next sequence number until its own log resolves it, so one
+    // whose log is no longer configured would hold every other log back for good.
+    let confirmed =
+        shipper::state::ConfirmedState::load_or_fresh(&config.state_dir, &config.collector_id);
+    match shipper::state::InFlight::load(&config.state_dir, &config.collector_id, &confirmed) {
+        Ok(Some(f)) if !config.sensor_logs.iter().any(|l| l.name == f.label) => {
+            tracing::error!(
+                label = %f.label,
+                seq = f.seq,
+                "shipper: an unacknowledged batch belongs to a log that is no longer configured, \
+                 and would block every other log; refusing to start. Restore that log in \
+                 PROPOLIS_SHIPPER_SENSOR_LOGS, or delete <collector id>.inflight.json in the \
+                 state directory (the gateway may hold or lack up to one batch of that log)"
+            );
+            std::process::exit(1);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!(error = %e, "shipper: cannot read the in-flight batch record; refusing to start");
+            std::process::exit(1);
+        }
+    }
+
     let tailers: Vec<(String, LogTailer)> = config
         .sensor_logs
         .iter()
@@ -262,6 +285,16 @@ async fn run_ship_loop(
                         ?reason,
                         "shipper: gateway rejected a batch; the shared seq/hash chain is \
                          broken, stopping the ship loop"
+                    );
+                    return;
+                }
+                Some(StopReason::InFlightLost { seq }) => {
+                    // Already explained at length where it was detected.
+                    tracing::error!(
+                        sensor = %sensor_name,
+                        seq,
+                        "shipper: an unacknowledged batch cannot be rebuilt; stopping the ship \
+                         loop for an operator"
                     );
                     return;
                 }

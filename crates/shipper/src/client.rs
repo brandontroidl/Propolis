@@ -20,19 +20,16 @@
 //! see `crates/shipper/src/state.rs`'s `load_or_fresh` doc and `deploy/collector.env.example`
 //! for the operator-facing side of this contract.
 //!
-//! Residual, not closed: after a lost ack nothing records which batch was in flight, so the
-//! next batch built under that seq is taken for it. The seq and hash chain belong to the
-//! collector, not to one log: when `send_batch` fails, this cycle rewinds its tailer and returns,
-//! and the next cycle (the same log read again from the same offset, now with more lines if the
-//! first batch was short, or, on a collector with several logs, the next tailer in
-//! `run_ship_loop`'s pass) builds seq S from whatever it reads. If the gateway did store the
-//! first batch it answers `Duplicate` by seq alone (`next_expected_seq == batch.seq + 1`), which
-//! is taken as this batch's echo, and that tailer's cursor is committed past lines the gateway
-//! never received: up to a whole batch of another log. The next batch then fails `HashMismatch`,
-//! because the stored `last_batch_hash` is the rebuilt batch's. Closing it means resending
-//! exactly what was sent: keep the in-flight batch's log, extent and hash on disk before the
-//! first send, and on the next pass rebuild that batch before any other tailer builds one, so a
-//! `Duplicate` is proof the gateway holds these records.
+//! Lost acknowledgements: the gateway answers a repeated seq with `Duplicate` by number alone,
+//! and the seq and hash chain belong to the collector, not to one log. So a batch rebuilt under
+//! the same seq after a lost ack (more lines if the first batch was short, or another log's
+//! lines) would be taken for the stored one and its tailer committed past lines the gateway never
+//! received. `ship_cycle` therefore writes a [`InFlight`] record (log, seq, lines read, hash)
+//! before the first send of every batch. While one is current, only its own log builds a batch,
+//! and that log reads exactly the recorded number of lines and must reproduce the recorded hash;
+//! a `Duplicate` is then proof the gateway holds these records. If the log can no longer
+//! reproduce the batch (rotated or truncated since), the cycle stops with
+//! [`StopReason::InFlightLost`] rather than guess.
 //!
 //! Residual the guard cannot close: if an operator rebuilds a collector reusing an old CN
 //! WITHOUT resetting the gateway state, and the gateway's remembered `last_seq` happens to
@@ -51,6 +48,8 @@ use std::time::Duration;
 use collector_wire::ack::{ACK_LEN, Ack, AckReason, AckStatus, decode_ack};
 use collector_wire::frame::encode_frame;
 use log_tailer::LogTailer;
+
+use crate::state::InFlight;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -199,6 +198,10 @@ pub enum StopReason {
         our_seq: u64,
         gateway_next_expected: u64,
     },
+    /// A batch was sent whose answer never arrived, and its log no longer yields the same
+    /// batch, so nothing can say whether the gateway stored it. Sending anything under that seq
+    /// could lose lines or duplicate them silently; an operator decides (see the error logged).
+    InFlightLost { seq: u64 },
 }
 
 /// What one `ship_cycle` call accomplished.
@@ -248,16 +251,42 @@ pub async fn ship_cycle(
 ) -> io::Result<CycleReport> {
     let mut confirmed = ConfirmedState::load_or_fresh(state_dir, key);
     let mut report = CycleReport::default();
+    // The unanswered batch from an earlier send, if any. It owns the next seq: no other log may
+    // build a batch until its own log has resolved it.
+    let mut in_flight = InFlight::load(state_dir, key, &confirmed)?;
+    if in_flight.as_ref().is_some_and(|f| f.label != label) {
+        return Ok(report);
+    }
 
     loop {
+        let read_limit = in_flight.as_ref().map_or(max_records, |f| f.lines_read);
         let next = Batcher::next_batch(
             tailer,
             label,
             confirmed.last_seq,
             confirmed.last_batch_hash,
-            max_records,
+            read_limit,
         );
         report.refused += next.refused;
+        if let Some(pending) = in_flight.take() {
+            if next.batch.as_ref().map(|b| b.batch_hash) != Some(pending.batch_hash) {
+                tailer.rewind_batch();
+                tracing::error!(
+                    key,
+                    label,
+                    seq = pending.seq,
+                    "shipper: a batch was sent and never acknowledged, and its log no longer \
+                     yields the same lines (rotated or truncated since), so it cannot be \
+                     resent. The gateway may or may not hold it. Stopping rather than reusing \
+                     the sequence number. To carry on, delete the in-flight record (the \
+                     <collector id>.inflight.json file in the shipper state directory); lines \
+                     the gateway holds may then be shipped again, and lines it never got may be \
+                     lost"
+                );
+                report.stopped = Some(StopReason::InFlightLost { seq: pending.seq });
+                return Ok(report);
+            }
+        }
         let Some(batch) = next.batch else {
             if next.refused == 0 {
                 break;
@@ -271,6 +300,21 @@ pub async fn ship_cycle(
             tailer.persist_cursor()?;
             continue;
         };
+        // Recorded before the first send, and only when none is current: a rebuilt batch
+        // already has its record.
+        let record = InFlight {
+            label: label.to_string(),
+            seq: batch.seq,
+            prev_batch_hash: batch.prev_batch_hash,
+            lines_read: next.lines_read,
+            batch_hash: batch.batch_hash,
+        };
+        if InFlight::load(state_dir, key, &confirmed)?.as_ref() != Some(&record) {
+            if let Err(e) = record.store(state_dir, key) {
+                tailer.rewind_batch();
+                return Err(e);
+            }
+        }
         let frame = encode_frame(&batch);
         let mut consecutive_retries: u32 = 0;
 
@@ -299,6 +343,7 @@ pub async fn ship_cycle(
                     tailer.commit_batch();
                     confirmed.store(state_dir, key)?;
                     tailer.persist_cursor()?;
+                    InFlight::clear(state_dir, key);
                     report.batches_shipped += 1;
                     break;
                 }
@@ -314,6 +359,7 @@ pub async fn ship_cycle(
                     tailer.commit_batch();
                     confirmed.store(state_dir, key)?;
                     tailer.persist_cursor()?;
+                    InFlight::clear(state_dir, key);
                     report.batches_shipped += 1;
                     break;
                 }

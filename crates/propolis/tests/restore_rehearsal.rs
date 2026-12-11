@@ -901,6 +901,7 @@ async fn populate(pool: &PgPool, spool_root: &Path) {
     }
     fleet::store::confirm_sensor(
         pool,
+        None,
         "ssh",
         probed_at + Duration::seconds(5),
         StdDuration::from_secs(600),

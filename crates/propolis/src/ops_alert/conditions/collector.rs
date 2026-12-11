@@ -24,7 +24,8 @@ use crate::ops_alert::dispatch::Severity;
 /// Ten missed sensor reports: more than a shipper's batching and a spool's catch-up can account
 /// for, so a flapping link does not page, while a site that is down is known within a quarter of
 /// an hour.
-pub const SILENT_AFTER: Duration = Duration::from_secs(600);
+pub const SILENT_AFTER: Duration =
+    Duration::from_secs(fleet::stats::COLLECTOR_SILENT_AFTER_SECS as u64);
 
 /// Collectors named in a page; the rest are counted.
 const NAMED: usize = 5;

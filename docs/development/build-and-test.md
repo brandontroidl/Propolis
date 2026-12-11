@@ -129,8 +129,8 @@ is not reserved. The `review` crate's `test-public-ranges` feature
 Counted by `#[test]` / `#[tokio::test]` / `#[sqlx::test]` attributes. "Unit" = under
 `crates/<c>/src/` (`#[cfg(test)]`); "integration" = under `crates/<c>/tests/`.
 
-- **Total: 5254 test functions** (3058 unit + 2196 integration).
-- **DB-backed (`sqlx::test`): 578** - console 268, review 155, core-scoring 53, intake 44, propolis 26, feed 23, fleet 9. These provision a fresh database per test.
+- **Total: 5260 test functions** (3060 unit + 2200 integration).
+- **DB-backed (`sqlx::test`): 582** - console 270, review 155, core-scoring 53, intake 45, propolis 26, feed 23, fleet 10. These provision a fresh database per test.
 - **Ignored: exactly 3.** `live_forward_confirmed_reverse_lookup_of_a_stable_public_ip`
   in `crates/console/src/rdns.rs`, a live reverse-lookup test `#[ignore]`d so the
   default suite stays offline-deterministic; run it manually with
@@ -162,13 +162,13 @@ Per-crate breakdown:
 | Crate | Unit | Integration | Integration files |
 |---|---|---|---|
 | collector-wire | 9 | 0 | - |
-| console | 193 | 291 | auth_test, campaigns_test, ledger_count_test, ledger_scan_test, render_off_worker, rollup_pages_test, rollup_test, routes_test, samples_load_more_test, samples_transport_test, samples_truncated_test, search_signal_type_test, server_test, timeline_test |
+| console | 195 | 293 | auth_test, campaigns_test, ledger_count_test, ledger_scan_test, render_off_worker, rollup_pages_test, rollup_test, routes_test, samples_load_more_test, samples_transport_test, samples_truncated_test, search_signal_type_test, server_test, timeline_test |
 | core-scoring | 111 | 46 | append_gate, batch_equivalence, coverage, end_to_end, migrations, replay, repository, smoke, telemetry |
 | feed | 43 | 102 | builder_test, exclusion_test, export_test, firewall_export_test, publisher_test, sync_check_test |
-| fleet | 40 | 35 | deploy_inventory_test, probe_test, stats_test, store_test |
+| fleet | 40 | 36 | deploy_inventory_test, probe_test, stats_test, store_test |
 | gateway | 12 | 22 | handshake, logging, spool, verify |
 | geoip | 4 | 0 | - |
-| intake | 33 | 66 | audit_regressions, batched_runner, converter_test, end_to_end, origin_policy, probe_filter, quarantine, sensor_stats, shell_reply |
+| intake | 33 | 67 | audit_regressions, batched_runner, converter_test, end_to_end, origin_policy, probe_filter, quarantine, sensor_stats, shell_reply |
 | log-format | 0 | 15 | format, no_stock_fmt, process |
 | log-tailer | 7 | 88 | copytruncate_drain_test, cursor_test, cursorless_test, tailer_test |
 | propolis | 204 | 61 | capture_to_console, coverage, db_roles, docs_agreement, logging, migrate_cli, production_features, restore_rehearsal, retention_deploy, shadow_diff, shell_explain, smoke_test, ssh_capture_to_console, summary_intake, volume_listing |
@@ -190,7 +190,7 @@ Per-crate breakdown:
 | sensor-wire | 33 | 0 | - |
 | shipper | 6 | 40 | acceptance, audit_regressions, batcher, config, end_to_end, logging, stalled_gateway |
 | watch | 16 | 23 | config, read_only, status, stream |
-| **Total** | **3058** | **2196** | |
+| **Total** | **3060** | **2200** | |
 
 ### Test styles by layer
 
@@ -200,7 +200,7 @@ Per-crate breakdown:
 - **DB crates** use `sqlx::test`. Migrations are applied one of two ways:
   `#[sqlx::test(migrations = "./migrations")]` auto-applies that crate's own set
   (51 uses); `#[sqlx::test(migrations = false)]` provisions an empty DB and the test
-  applies migrations manually (524 uses) - needed wherever a test needs more than
+  applies migrations manually (528 uses) - needed wherever a test needs more than
   one migration history in one database, a history that keeps its own
   bookkeeping table (review, fleet), or a history applied only part of the way
   (`crates/core-scoring/src/repository/breadth_sets_tests.rs#migration_0014_backfills_the_sets_from_the_ledger`

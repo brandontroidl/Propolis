@@ -74,9 +74,15 @@ async fn upsert_does_not_clear_a_previous_confirmation(pool: PgPool) {
     upsert_probe(&pool, &record(ssh(), at(0), ProbeOutcome::Reachable))
         .await
         .unwrap();
-    confirm_sensor(&pool, "ssh", at(1), std::time::Duration::from_secs(600))
-        .await
-        .unwrap();
+    confirm_sensor(
+        &pool,
+        None,
+        "ssh",
+        at(1),
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
     upsert_probe(&pool, &record(ssh(), at(5), ProbeOutcome::Reachable))
         .await
         .unwrap();
@@ -107,9 +113,15 @@ async fn confirm_sensor_stamps_only_rows_probed_inside_the_grace_window(pool: Pg
     .await
     .unwrap();
 
-    let stamped = confirm_sensor(&pool, "ssh", at(10), std::time::Duration::from_secs(600))
-        .await
-        .unwrap();
+    let stamped = confirm_sensor(
+        &pool,
+        None,
+        "ssh",
+        at(10),
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
     assert_eq!(stamped, 1, "only the named sensor's row may be confirmed");
 
     let rows = read_all(&pool).await.unwrap();
@@ -131,9 +143,15 @@ async fn confirm_sensor_leaves_a_stale_row_unconfirmed(pool: PgPool) {
     upsert_probe(&pool, &record(ssh(), at(0), ProbeOutcome::Reachable))
         .await
         .unwrap();
-    let stamped = confirm_sensor(&pool, "ssh", at(30), std::time::Duration::from_secs(600))
-        .await
-        .unwrap();
+    let stamped = confirm_sensor(
+        &pool,
+        None,
+        "ssh",
+        at(30),
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(stamped, 0);
     assert_eq!(read_all(&pool).await.unwrap()[0].confirmed_at, None);
@@ -146,9 +164,15 @@ async fn a_skipped_sweep_does_not_advance_attempted_at(pool: PgPool) {
     upsert_probe(&pool, &record(ssh(), at(0), ProbeOutcome::Reachable))
         .await
         .unwrap();
-    confirm_sensor(&pool, "ssh", at(0), std::time::Duration::from_secs(600))
-        .await
-        .unwrap();
+    confirm_sensor(
+        &pool,
+        None,
+        "ssh",
+        at(0),
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
 
     // No second sweep. Nothing in the store may age the row forward on its own, so half an hour
     // later the same row is what `health` reads, and it reads it as an alarm rather than as the
@@ -160,5 +184,49 @@ async fn a_skipped_sweep_does_not_advance_attempted_at(pool: PgPool) {
         reach_level(Some(&rows[0]), at(30), std::time::Duration::from_secs(300)),
         Level::Alarm,
         "a sweep that never ran must age into an alarm, not stay green"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn confirm_sensor_for_a_collector_stamps_only_that_collectors_rows(pool: PgPool) {
+    migrate(&pool).await;
+
+    let mut dallas = ssh();
+    dallas.collector_id = "dallas".into();
+    let mut miami = ssh();
+    miami.collector_id = "miami".into();
+    for listener in [dallas, miami] {
+        upsert_probe(&pool, &record(listener, at(9), ProbeOutcome::Reachable))
+            .await
+            .unwrap();
+    }
+
+    let stamped = confirm_sensor(
+        &pool,
+        Some("dallas"),
+        "ssh",
+        at(10),
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stamped, 1, "a line from Dallas proves nothing about Miami");
+    for row in read_all(&pool).await.unwrap() {
+        let expected = (row.listener.collector_id == "dallas").then(|| at(10));
+        assert_eq!(row.confirmed_at, expected, "{}", row.listener.collector_id);
+    }
+
+    let stamped = confirm_sensor(
+        &pool,
+        None,
+        "ssh",
+        at(11),
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        stamped, 2,
+        "a line from this node's own sensor still confirms every row"
     );
 }

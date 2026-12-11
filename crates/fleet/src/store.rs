@@ -123,10 +123,16 @@ pub async fn upsert_probe(pool: &PgPool, rec: &ProbeRecord) -> Result<(), sqlx::
 /// Stamps `confirmed_at` on every row for `sensor` whose attempt is recent enough to be the one
 /// this sighting belongs to, and returns how many rows it touched.
 ///
+/// `collector` is the collector whose spool the probe line arrived from, or `None` for a line read
+/// from a sensor on this node. With one, only that collector's rows are stamped: the same sensor
+/// runs on every collector, and a line from one site proves nothing about another's path. With
+/// `None`, every collector's row for the sensor is eligible, as before the split deployment.
+///
 /// The `attempted_at` guard is the point of the function: without it, a line arriving long after
 /// the prober died would retro-confirm a stale row and paint a dead path green.
 pub async fn confirm_sensor(
     pool: &PgPool,
+    collector: Option<&str>,
     sensor: &str,
     seen_at: DateTime<Utc>,
     grace: std::time::Duration,
@@ -136,11 +142,13 @@ pub async fn confirm_sensor(
     let cutoff = seen_at
         - chrono::Duration::from_std(grace).unwrap_or_else(|_| chrono::Duration::seconds(0));
     let result = sqlx::query(
-        "UPDATE listener_probe SET confirmed_at = $2 WHERE sensor = $1 AND attempted_at >= $3",
+        "UPDATE listener_probe SET confirmed_at = $2 \
+         WHERE sensor = $1 AND attempted_at >= $3 AND ($4::text IS NULL OR collector_id = $4)",
     )
     .bind(sensor)
     .bind(seen_at)
     .bind(cutoff)
+    .bind(collector)
     .execute(pool)
     .await?;
     Ok(result.rows_affected())

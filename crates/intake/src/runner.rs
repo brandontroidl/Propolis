@@ -444,7 +444,7 @@ impl IntakeRunner {
         let mut pending: Vec<Pending> = Vec::with_capacity(lines_read);
         // Lines that are not events, by position, so a failure counts only those it reached.
         let mut rejected_at: Vec<usize> = Vec::new();
-        let mut probes: Vec<(usize, String)> = Vec::new();
+        let mut probes: Vec<(usize, Option<String>, String)> = Vec::new();
         // (index into `pending`, digest, text) of each reply in the batch, stored before the append.
         let mut replies: Vec<(usize, String, String)> = Vec::new();
         let mut stats_lines: Vec<(usize, String, SensorStats, DateTime<Utc>)> = Vec::new();
@@ -556,7 +556,12 @@ impl IntakeRunner {
             // work, and confirming one that sits behind a refused line would mark a wedged
             // sensor healthy on every poll.
             if self.probe_sources.contains(&event.source_ip) {
-                probes.push((index, event.sensor));
+                // Which collector's path this proves: the spool's label when it is a collector's
+                // (the same test as the stamp below), nothing for a sensor on this node.
+                let collector = origin::bound_sensor(&self.sensor_name)
+                    .is_none()
+                    .then(|| self.sensor_name.clone());
+                probes.push((index, collector, event.sensor));
                 continue;
             }
 
@@ -664,9 +669,15 @@ impl IntakeRunner {
             None => lines_read,
         };
         result.rejected = rejected_at.iter().filter(|&&i| i < reached).count();
-        for (_, sensor) in probes.iter().filter(|(i, _)| *i < reached) {
-            if let Err(e) =
-                fleet::store::confirm_sensor(&self.pool, sensor, Utc::now(), self.probe_grace).await
+        for (_, collector, sensor) in probes.iter().filter(|(i, _, _)| *i < reached) {
+            if let Err(e) = fleet::store::confirm_sensor(
+                &self.pool,
+                collector.as_deref(),
+                sensor,
+                Utc::now(),
+                self.probe_grace,
+            )
+            .await
             {
                 // Logged, not fatal, and not counted as an error: the line is dropped either way,
                 // and failing to record the confirmation leaves the row unconfirmed, which the

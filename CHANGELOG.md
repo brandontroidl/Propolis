@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Collectors table on the fleet pane** - one row per site of a split deployment: last stats line
+  (silent after ten minutes, the same rule as `collector-silent`), sensors reporting, listeners
+  proven and confirmed. A declared collector that never reported shows as `never reported`
+  (`crates/console/src/routes/fleet.rs#collector_rows`,
+  `crates/fleet/src/stats.rs#COLLECTOR_SILENT_AFTER_SECS`).
 - **`install.sh --role single|control-plane|collector`** - a split deployment no longer needs the
   gateway and shipper accounts, directories, env files, binaries and units created by hand. The
   default (`single`) performs the same actions as before; `control-plane` adds the gateway;
@@ -61,6 +66,10 @@
 
 ### Fixed
 
+- **A probe line from one collector no longer confirms every collector's listener** - confirmation
+  was keyed by sensor name alone, so a working ssh on one site turned the ssh row of every other
+  site green. A line read from a collector's spool now confirms only that collector's rows
+  (`crates/fleet/src/store.rs#confirm_sensor`, `crates/intake/src/runner.rs`).
 - **Shipper no longer loses lines after a lost acknowledgement** - the shipper records each batch
   (log, lines read, hash) on disk before sending it. After a lost ack that batch keeps its sequence
   number: no other log builds a batch until its own log has rebuilt exactly those lines, so the

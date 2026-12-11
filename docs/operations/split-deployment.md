@@ -387,6 +387,13 @@ kernel's TCP connect timeout, because the shipper sets none.
    sudo cat "/var/lib/propolis/shipper/cursors/$(printf '%s' "$log" | sha256sum | cut -d' ' -f1).json"
    ```
 
+The fleet pane's **Collectors** table has one row per site: when any of its sensors last sent a
+stats line (silent after ten minutes, the `collector-silent` alert's rule), how many sensors have
+reported, and how many of the listeners the inventory declares for it are proven and confirmed. A
+collector the inventory declares that has never reported shows as `never reported`. The table
+appears once any collector has reported
+(`crates/console/src/routes/fleet.rs#collector_rows`).
+
 The console's fleet pane can prove the whole path on its own schedule. With the listener probe on,
 the control plane connects to each collector listener, and a row reads ok only when that connect
 succeeded and the line it produced has come back through the shipper, the gateway and intake
@@ -745,9 +752,14 @@ Each of these is a defect or an unbuilt part of the split, not a setup mistake.
   collector's certificate (`crates/intake/src/converter.rs#stamp_collector`), so the ledger can
   tell sites apart; a line cannot name another collector, because the stamp replaces any such
   value. Events from before this change, and from sensors on the control plane itself, have no
-  key. The fleet pane still matches probe lines and event age by sensor name, so two collectors
-  running the same sensor cannot be told apart there (`crates/fleet/src/store.rs#confirm_sensor`,
-  `crates/console/src/routes/fleet.rs`).
+  key. The fleet pane's probe confirmation is per collector: a probe line read from one collector's
+  spool confirms only that collector's listener, so a working site cannot turn another site's row
+  green (`crates/fleet/src/store.rs#confirm_sensor`, `crates/intake/src/runner.rs#run_batch`). A
+  probe line from a sensor on the control plane itself still confirms every collector's row for
+  that sensor. The pane's **Last event** and **24h** columns still match by sensor name, so two
+  collectors running the same sensor share those numbers: the hourly roll-ups they are summed from
+  have no collector column, and adding one is a migration of the ledger's roll-up tables
+  (`crates/console/src/routes/fleet.rs#attribute`).
 - The origin policy separates the sensors of a collector from each other, `sensor_stats` lines
   included, only once the collector runs a shipper from this release (see
   [Upgrading](#upgrading)), and never the collector from the control plane. The shipper runs on the collector and the batch it sends carries no record

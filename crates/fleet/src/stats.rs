@@ -113,6 +113,12 @@ impl SensorStatsRow {
     }
 }
 
+/// How long a collector may go without a stats line from any of its sensors before it is called
+/// silent: ten sensor reporting intervals of a minute, so one lost line or a restart never trips
+/// it. Shared by the `collector-silent` ops alert and the console's collector table, so the two
+/// cannot disagree about whether a collector is quiet.
+pub const COLLECTOR_SILENT_AFTER_SECS: i64 = 600;
+
 /// How long one collector has been silent: its sensors' newest line, as of `now`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CollectorAge {

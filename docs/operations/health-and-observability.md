@@ -36,6 +36,9 @@ open is acceptable only because the console is loopback-only
 
 ## Fleet pane: listener activity
 
+On a split deployment the pane opens with a **Collectors** table, one row per site, described in
+[split deployment](split-deployment.md#5-check-that-it-works). Everything below is per listener.
+
 The fleet pane (`/fleet`, session-gated) has one row per listener in the inventory
 (`PROPOLIS_FLEET_LISTENERS`, see [environment variables](../reference/environment-variables.md)).
 A listener is a sensor name, a transport and a port. Its **Last event** and **24h** columns count

@@ -7091,6 +7091,84 @@ async fn fleet_status_fragment_renders_the_same_rows_without_the_page_chrome(poo
     );
 }
 
+/// A split deployment shows one row per site, and a site whose sensors stopped reporting is said
+/// to be silent in words, not only a colour. A single box (no stats row under a collector key)
+/// shows no such panel.
+#[sqlx::test(migrations = false)]
+async fn fleet_status_fragment_lists_each_collector_and_calls_a_quiet_one_silent(pool: PgPool) {
+    migrate(&pool).await;
+    let stats_row = |key: &str, ago: chrono::Duration| fleet::stats::SensorStatsRow {
+        sensor: key.into(),
+        reported_at: chrono::Utc::now() - ago,
+        received_at: chrono::Utc::now() - ago,
+        uptime_secs: 0,
+        is_final: false,
+        dropped: 0,
+        spool_refused: 0,
+        truncated: 0,
+        refused: 0,
+        budget_current: 0,
+        budget_high_water: 0,
+        budget_refused: 0,
+    };
+    for row in [
+        stats_row("dallas/ssh", chrono::Duration::seconds(20)),
+        stats_row("miami/ssh", chrono::Duration::hours(2)),
+    ] {
+        fleet::stats::upsert(&pool, &row).await.unwrap();
+    }
+    let state = test_state_full(
+        pool,
+        None,
+        vec![listener("ssh", fleet::Proto::Tcp, 22)],
+        None,
+    );
+    let (_, cookie) = state.sessions.create();
+    let app = test_app(state);
+
+    let response = app
+        .oneshot(get_request(
+            "/fleet/status",
+            Some(&format!("{}={cookie}", auth::SESSION_COOKIE)),
+        ))
+        .await
+        .unwrap();
+    let body = body_text(response).await;
+    assert!(body.contains("one row per site"), "{body}");
+    assert!(body.contains("dallas") && body.contains("miami"), "{body}");
+    assert!(
+        body.contains("silent, last"),
+        "the quiet site says so in words: {body}"
+    );
+    assert_eq!(
+        body.matches("silent, last").count(),
+        1,
+        "only Miami is quiet: {body}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn fleet_status_fragment_has_no_collector_panel_on_a_single_box(pool: PgPool) {
+    migrate(&pool).await;
+    let state = test_state_full(
+        pool,
+        None,
+        vec![listener("ssh", fleet::Proto::Tcp, 22)],
+        None,
+    );
+    let (_, cookie) = state.sessions.create();
+    let app = test_app(state);
+    let response = app
+        .oneshot(get_request(
+            "/fleet/status",
+            Some(&format!("{}={cookie}", auth::SESSION_COOKIE)),
+        ))
+        .await
+        .unwrap();
+    let body = body_text(response).await;
+    assert!(!body.contains("one row per site"), "{body}");
+}
+
 /// Blocking the port at the firewall while the sensor still runs looks like this. The distinction
 /// from `refused` is the whole diagnostic payload: refused means the path works and nothing is
 /// listening, a timeout means the packet was dropped, and they call for different repairs.

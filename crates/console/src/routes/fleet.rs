@@ -102,6 +102,74 @@ struct ListenerRow {
     declared: bool,
 }
 
+/// One site of a split deployment: whether its sensors are still reporting, and how much of what
+/// the inventory declares for it has been proven. Absent on a single box.
+#[derive(Debug, Serialize, PartialEq)]
+struct CollectorRow {
+    collector: String,
+    /// Sensors that have reported at least once, or `None` for a collector the inventory declares
+    /// and nothing has ever reported for.
+    sensors: Option<usize>,
+    last_line_ago: String,
+    level: &'static str,
+    dot: &'static str,
+    /// Listeners the inventory declares for this collector, how many are proven reachable, and
+    /// how many have a probe line confirmed at intake.
+    listeners: usize,
+    proven: usize,
+    confirmed: usize,
+}
+
+/// A collector's declared listeners, as `(declared, proven reachable, confirmed at intake)`.
+type ListenerCounts = (usize, usize, usize);
+
+/// The collector table: every collector with a sensor row, plus every collector the inventory
+/// declares that has none, which reads "never reported" rather than being left out (a site that
+/// never came up is the most important row). The silence rule is the ops alert's
+/// ([`fleet::stats::COLLECTOR_SILENT_AFTER_SECS`]). `local` is this node's own sensors, which
+/// report under bare names and are not a collector, so it is never listed.
+fn collector_rows(
+    ages: &[fleet::stats::CollectorAge],
+    counts: &std::collections::BTreeMap<String, ListenerCounts>,
+    now: DateTime<Utc>,
+) -> Vec<CollectorRow> {
+    let mut names: std::collections::BTreeSet<&str> =
+        ages.iter().map(|a| a.collector.as_str()).collect();
+    // Only once some collector has reported does an unreported one mean anything: on a single box
+    // the inventory's own `local` is all there is.
+    if !names.is_empty() {
+        names.extend(counts.keys().map(String::as_str).filter(|c| *c != "local"));
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let age = ages.iter().find(|a| a.collector == name);
+            let (listeners, proven, confirmed) = counts.get(name).copied().unwrap_or_default();
+            let (level, last_line_ago) = match age {
+                None => (Level::Unknown, "never reported".to_string()),
+                Some(a) => (
+                    if a.age_secs > fleet::stats::COLLECTOR_SILENT_AFTER_SECS {
+                        Level::Alarm
+                    } else {
+                        Level::Ok
+                    },
+                    format_relative_time(now - chrono::Duration::seconds(a.age_secs)),
+                ),
+            };
+            CollectorRow {
+                collector: name.to_string(),
+                sensors: age.map(|a| a.sensors),
+                last_line_ago,
+                level: level.class(),
+                dot: dot_class(level),
+                listeners,
+                proven,
+                confirmed,
+            }
+        })
+        .collect()
+}
+
 /// The badge text for every `event.sensor` name a behind intake log carried. A log whose state is
 /// not behind contributes nothing, so a caught-up or idle sensor shows no badge.
 fn behind_by_sensor(logs: &[crate::intake_lag::IntakeLag]) -> HashMap<String, String> {
@@ -807,6 +875,7 @@ fn feed_freshness(state: &AppState) -> FeedFreshness {
 struct FleetView {
     summary: FleetSummary,
     listeners: Vec<ListenerRow>,
+    collectors: Vec<CollectorRow>,
     captures: Vec<CaptureRow>,
     feed: FeedFreshness,
     ledger: LedgerStatus,
@@ -866,6 +935,8 @@ async fn build_view(state: &AppState, mut degraded: Degraded) -> FleetView {
     // together first loses that, and the sentence then guesses - see `fleet::health::headline`.
     let mut reach_levels = Vec::with_capacity(state.fleet_listeners.len());
     let mut event_levels = Vec::with_capacity(state.fleet_listeners.len());
+    let mut per_collector: std::collections::BTreeMap<String, ListenerCounts> =
+        std::collections::BTreeMap::new();
     let mut proven = 0usize;
     let mut alarm = 0usize;
     let mut unknown = 0usize;
@@ -911,8 +982,16 @@ async fn build_view(state: &AppState, mut degraded: Degraded) -> FleetView {
         let event_level = event_age_level(last_event_at, now);
         let state_level = combine(&[reach, event_level]);
 
+        let counts = per_collector
+            .entry(listener.collector_id.clone())
+            .or_default();
+        counts.0 += 1;
         if reach == Level::Ok {
             proven += 1;
+            counts.1 += 1;
+        }
+        if probe.is_some_and(|p| p.confirmed_at.is_some()) {
+            counts.2 += 1;
         }
         match state_level {
             Level::Alarm => alarm += 1,
@@ -1063,6 +1142,13 @@ async fn build_view(state: &AppState, mut degraded: Degraded) -> FleetView {
         });
     }
 
+    let stats_rows = degraded.soft("collector stats", fleet::stats::read_all(&state.db).await);
+    let collectors = collector_rows(
+        &fleet::stats::collector_ages(&stats_rows, now),
+        &per_collector,
+        now,
+    );
+
     let capture_result = capture_rows(&state.db).await;
     let captures_unavailable = capture_result.is_err();
     let mut captures = degraded.soft("capture completeness", capture_result);
@@ -1142,6 +1228,7 @@ async fn build_view(state: &AppState, mut degraded: Degraded) -> FleetView {
             headline_level: headline_level.class(),
         },
         listeners,
+        collectors,
         captures,
         feed: feed_freshness(state),
         ledger,
@@ -1164,6 +1251,7 @@ fn render(
     let ctx = context! {
         summary => &view.summary,
         listeners => &view.listeners,
+        collectors => &view.collectors,
         captures => &view.captures,
         feed => &view.feed,
         ledger => &view.ledger,
@@ -1250,6 +1338,62 @@ mod tests {
     /// Unstamped history goes to the one listener a sensor declares, whatever transport it names:
     /// a pre-upgrade single-port sensor received every event there. Two collectors declaring the
     /// same listener are still one listener to the ledger, which records no collector.
+    #[test]
+    fn a_silent_collector_alarms_and_one_that_never_reported_is_unknown_not_left_out() {
+        let now = Utc::now();
+        let ages = [
+            fleet::stats::CollectorAge {
+                collector: "dallas".into(),
+                age_secs: 30,
+                sensors: 3,
+            },
+            fleet::stats::CollectorAge {
+                collector: "miami".into(),
+                age_secs: fleet::stats::COLLECTOR_SILENT_AFTER_SECS + 1,
+                sensors: 2,
+            },
+        ];
+        let mut counts = std::collections::BTreeMap::new();
+        counts.insert("dallas".to_string(), (4, 4, 3));
+        counts.insert("new-york".to_string(), (4, 0, 0));
+        counts.insert("local".to_string(), (2, 2, 2));
+        let rows = collector_rows(&ages, &counts, now);
+        let view: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.collector.as_str(),
+                    r.level,
+                    r.sensors,
+                    r.listeners,
+                    r.proven,
+                    r.confirmed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            view,
+            [
+                ("dallas", "ok", Some(3), 4, 4, 3),
+                ("miami", "alarm", Some(2), 0, 0, 0),
+                ("new-york", "unknown", None, 4, 0, 0),
+            ],
+            "`local` is this node's own sensors, never a row"
+        );
+        assert_eq!(rows[2].last_line_ago, "never reported");
+    }
+
+    #[test]
+    fn a_single_box_has_no_collector_rows() {
+        let mut counts = std::collections::BTreeMap::new();
+        counts.insert("local".to_string(), (13, 13, 13));
+        counts.insert("ssh-site".to_string(), (1, 0, 0));
+        assert!(
+            collector_rows(&[], &counts, Utc::now()).is_empty(),
+            "with no collector having reported, the inventory alone does not make a collector table"
+        );
+    }
+
     #[test]
     fn unstamped_events_join_the_only_declared_listener() {
         let inventory = inv(&[

@@ -38,6 +38,35 @@
   </div>
 </div>
 
+{# Only on a split deployment: a single box has no collector rows. A collector is silent when none
+   of its sensors has sent a stats line for ten minutes, the same rule as the collector-silent
+   alert. #}
+{% if collectors %}
+<div class="panel">
+  <div class="panel-head">Collectors <span class="dim">one row per site</span></div>
+  <table class="table-compact">
+    <thead><tr>
+      <th class="w-150">Collector</th>
+      <th class="w-180">Last stats line</th>
+      <th class="count w-90">Sensors</th>
+      <th class="count w-120">Listeners proven</th>
+      <th class="count w-120">Confirmed</th>
+    </tr></thead>
+    <tbody>
+      {% for c in collectors %}
+      <tr data-state="{{ c.level }}">
+        <td class="mono">{{ c.collector }}</td>
+        <td data-level="{{ c.level }}"><span class="{{ c.dot }}" aria-hidden="true"></span> {% if c.level == "alarm" %}silent, last {{ c.last_line_ago }}{% else %}{{ c.last_line_ago }}{% endif %}</td>
+        <td class="count">{% if c.sensors is none %}<span class="faint">--</span>{% else %}{{ c.sensors }}{% endif %}</td>
+        <td class="count">{{ c.proven }} / {{ c.listeners }}</td>
+        <td class="count">{{ c.confirmed }} / {{ c.listeners }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
 <div class="panel">
   <div class="panel-head{% if summary.alarm > 0 %} panel-head--alert{% endif %}">Listeners <span class="dim">reachability and output</span></div>
   {% if listeners %}

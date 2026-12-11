@@ -429,6 +429,49 @@ async fn a_probe_line_in_the_catchall_log_naming_ssh_confirms_nothing(pool: PgPo
     assert_untouched(&pool, PROBER).await;
 }
 
+/// A probe line read from one collector's spool proves that collector's path and no other's: the
+/// same sensor runs on every site, and confirming all of them would paint Miami's path green
+/// because Dallas's works.
+#[sqlx::test(migrations = false)]
+async fn a_probe_line_from_one_collectors_spool_confirms_only_that_collectors_listener(
+    pool: PgPool,
+) {
+    migrate(&pool).await;
+    for collector in ["dallas", "miami"] {
+        upsert_probe(
+            &pool,
+            &ProbeRecord {
+                listener: Listener {
+                    collector_id: collector.into(),
+                    sensor: "ssh".into(),
+                    protocol: Proto::Tcp,
+                    port: 22,
+                },
+                target: "198.51.100.7:22".into(),
+                attempted_at: Utc::now(),
+                outcome: ProbeOutcome::Reachable,
+                detail: None,
+                latency_ms: Some(3),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    let probe = line(PROBER, "ssh", SIGNAL_HONEYPOT_CONNECTION);
+    let result = ingest(&pool, "dallas", &[probe]).await;
+    assert_eq!((result.probe_confirmations, result.rejected), (1, 0));
+
+    let confirmed: Vec<String> = fleet::store::read_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.confirmed_at.is_some())
+        .map(|row| row.listener.collector_id)
+        .collect();
+    assert_eq!(confirmed, ["dallas"]);
+}
+
 /// One summary line stands for as many events as it says (scoring credits its
 /// `suppressed_count`), so a thousand in one line takes an address past the volume threshold
 /// on its own. Only the sensor-cred sensors sit behind the budget that folds events into

@@ -774,6 +774,153 @@ fn install_script_dry_run_reports_expected_actions() {
     );
 }
 
+fn install_dry_run(args: &[&str]) -> std::process::Output {
+    std::process::Command::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/install.sh"
+    ))
+    .args(args)
+    .fenced_output()
+    .expect("failed to run deploy/install.sh")
+}
+
+/// A control plane is a single box plus the gateway: nothing is dropped, and the gateway's account,
+/// directories, binary and unit are added. No shipper piece appears.
+#[test]
+fn install_role_control_plane_adds_the_gateway_to_everything_single_installs() {
+    let single = install_dry_run(&["--dry-run"]);
+    let plane = install_dry_run(&["--role", "control-plane", "--dry-run"]);
+    assert!(plane.status.success());
+    let single = String::from_utf8_lossy(&single.stdout).into_owned();
+    let plane = String::from_utf8_lossy(&plane.stdout).into_owned();
+    for line in single.lines() {
+        assert!(
+            plane.contains(line),
+            "control-plane lost a single-box action: {line}"
+        );
+    }
+    for needle in [
+        "useradd --system --no-create-home --shell /usr/sbin/nologin --user-group propolis-gateway",
+        "usermod -aG propolis-gateway propolis",
+        "-o propolis-gateway -g propolis-gateway /var/spool/propolis/gateway",
+        "-m 0700 -o propolis-gateway -g propolis-gateway /var/lib/propolis/gateway",
+        "/etc/propolis/certs",
+        "/usr/local/bin/gateway",
+        "/etc/systemd/system/gateway.service",
+    ] {
+        assert!(
+            plane.contains(needle),
+            "control-plane dry-run missing {needle}"
+        );
+    }
+    assert!(
+        !plane.contains("shipper"),
+        "a control plane must not get the shipper"
+    );
+}
+
+/// A collector runs sensors and the shipper and nothing of the daemon: no propolis binary, unit or
+/// env file, no backup, migration, blocklist or backup-pull piece, and no fleet or deploy stamp.
+#[test]
+fn install_role_collector_installs_sensors_and_shipper_but_no_daemon_pieces() {
+    let out = install_dry_run(&["--dry-run", "--role", "collector"]);
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    for needle in [
+        "propolis-shipper",
+        "propolis-catchall\\,propolis-ssh",
+        "-m 0700 -o propolis-shipper -g propolis-shipper /var/lib/propolis/shipper",
+        "/etc/propolis/certs",
+        "/usr/local/bin/shipper",
+        "/etc/systemd/system/shipper.service",
+        "/usr/local/bin/sensor-ssh",
+        "/etc/systemd/system/sensor-ssh.service",
+        "propolis-alert",
+        "propolis-logrotate.timer",
+    ] {
+        assert!(
+            stdout.contains(needle),
+            "collector dry-run missing {needle}"
+        );
+    }
+    for absent in [
+        "/usr/local/bin/propolis ",
+        "/etc/systemd/system/propolis.service",
+        "/usr/local/bin/gateway",
+        "gateway.service",
+        "propolis-gateway",
+        "propolis-backup.timer",
+        "propolis-migrate",
+        "blocklist-sync",
+        "propolis-backup-serve",
+        "fleet-listeners.sh",
+        "deploy-stamp.sh",
+    ] {
+        assert!(
+            !stdout.contains(absent),
+            "collector dry-run must not touch {absent}"
+        );
+    }
+    assert!(
+        stdout.contains("/usr/local/bin/propolis-watch"),
+        "the live watcher stays on a collector"
+    );
+}
+
+/// The unit files of both roles write only directories provision.sh creates for that role.
+#[test]
+fn gateway_and_shipper_read_write_dirs_are_provisioned() {
+    let provisioned = provisioned_dirs();
+    for name in ["gateway.service", "shipper.service"] {
+        let unit = deploy_file(name);
+        let dirs = spool_state_read_write_dirs(&unit);
+        assert!(
+            !dirs.is_empty(),
+            "{name} grants no ReadWritePaths under /var/{{spool,lib}}/propolis"
+        );
+        for dir in dirs {
+            assert!(
+                provisioned.contains(&dir),
+                "{name} writes {dir}, which provision.sh does not create"
+            );
+        }
+    }
+}
+
+#[test]
+fn install_rejects_an_unknown_or_missing_role() {
+    for args in [&["--role", "bogus"][..], &["--role"][..], &["--bogus"][..]] {
+        let out = install_dry_run(args);
+        assert_eq!(out.status.code(), Some(2), "args {args:?}");
+    }
+}
+
+/// The collector gets no propolis.env (split-deployment.md requires its absence) and the roles
+/// each get their own env file.
+#[test]
+fn env_files_follow_the_role() {
+    let run = |role: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../deploy/env-files.sh"
+        ))
+        .arg(dir.path())
+        .env("DRY_RUN", "1")
+        .env("PROPOLIS_ROLE", role)
+        .fenced_output()
+        .unwrap();
+        assert!(out.status.success());
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let collector = run("collector");
+    assert!(collector.contains("shipper.env") && !collector.contains("propolis.env"));
+    let plane = run("control-plane");
+    assert!(plane.contains("gateway.env") && plane.contains("propolis.env"));
+    let single = run("single");
+    assert!(!single.contains("gateway.env") && !single.contains("shipper.env"));
+}
+
 /// `/var/lib/propolis` must be created root-owned, not propolis-owned. POSIX write permission on a
 /// directory lets its owner unlink/rename ANY child regardless of the child's own owner, so a
 /// propolis-owned parent lets a compromised `propolis` daemon swap the sibling
@@ -2235,7 +2382,11 @@ fn watch_user_reads_every_sensor_log_and_nothing_more_by_default() {
     );
     assert_eq!(
         supplementary_groups(&provision, "propolis-watch"),
-        supplementary_groups(&provision, "propolis"),
+        // propolis-gateway is the control-plane role's spool group, not a sensor log group.
+        supplementary_groups(&provision, "propolis")
+            .into_iter()
+            .filter(|g| g != "propolis-gateway")
+            .collect::<HashSet<_>>(),
         "the watcher reads exactly the logs the daemon reads"
     );
     let watch_groups = supplementary_groups(&provision, "propolis-watch");

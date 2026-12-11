@@ -24,8 +24,15 @@
 set -euo pipefail
 
 DRY_RUN="${DRY_RUN:-0}"
+# single (default: one box runs everything), control-plane (single plus the gateway) or collector
+# (sensors plus the shipper, no daemon). See docs/operations/split-deployment.md.
+ROLE="${PROPOLIS_ROLE:-single}"
+case "$ROLE" in
+    single | control-plane | collector) ;;
+    *) echo "error: PROPOLIS_ROLE must be single, control-plane or collector" >&2; exit 2 ;;
+esac
 
-log() { printf '==> %s\n' "$*"; }
+log(){ printf '==> %s\n' "$*"; }
 
 # Executes "$@" for real, or prints it under DRY_RUN=1. Every mutating command in this script goes
 # through this wrapper so the two modes can never drift apart.
@@ -225,11 +232,33 @@ ensure_dir /var/spool/propolis/mqtt       0750 propolis-mqtt     propolis-mqtt
 # itself - see deploy/propolis.service's own ReadWritePaths grant for this exact path.
 ensure_dir /var/spool/propolis/fetched   0750 propolis          propolis
 
+# ---- 3b. split-deployment roles ----
+
+case "$ROLE" in
+    control-plane)
+        log "role control-plane: gateway account and directories"
+        ensure_user propolis-gateway
+        # The daemon tails the gateway's spools, which are 0750 gateway:gateway.
+        run usermod -aG propolis-gateway propolis
+        ensure_dir /etc/propolis/certs            0755 root              root
+        ensure_dir /var/spool/propolis/gateway    0750 propolis-gateway  propolis-gateway
+        ensure_dir /var/lib/propolis/gateway      0700 propolis-gateway  propolis-gateway
+        ;;
+    collector)
+        log "role collector: shipper account and directories"
+        ensure_user propolis-shipper
+        # The shipper reads every sensor's log through that sensor's own group (files are 0640).
+        run usermod -aG propolis-catchall,propolis-ssh,propolis-telnet,propolis-redis,propolis-adb,propolis-http,propolis-ftp,propolis-smtp,propolis-tftp,propolis-mqtt,propolis-dns,propolis-cred propolis-shipper
+        ensure_dir /etc/propolis/certs            0755 root              root
+        ensure_dir /var/lib/propolis/shipper      0700 propolis-shipper  propolis-shipper
+        ;;
+esac
+
 # The service env files, created empty 0600 root:root when missing and stripped of group and other
 # access when not, so a fresh box never has a secret-bearing file at 0644; see env-files.sh's
 # header. Before watch-env.sh, which reads propolis.env, and leaving watch.env's 0640 to it.
 log "creating and tightening the service env files in /etc/propolis"
-DRY_RUN="$DRY_RUN" "$(dirname "${BASH_SOURCE[0]}")/env-files.sh"
+DRY_RUN="$DRY_RUN" PROPOLIS_ROLE="$ROLE" "$(dirname "${BASH_SOURCE[0]}")/env-files.sh"
 
 # The watcher's copy of PROPOLIS_SENSOR_LOGS, derived from propolis.env on every provision (so on
 # every upgrade); see watch-env.sh's header. After the users exist, since it sets the file's group.

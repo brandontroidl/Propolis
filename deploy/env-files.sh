@@ -43,6 +43,21 @@ SERVICE_ENV_FILES=(propolis catchall ssh telnet redis adb http ftp smtp tftp mqt
 # Written by their own scripts at the modes config-check.sh allows them.
 OWN_MODE_FILES=(watch.env fleet-listeners.env)
 
+# Split deployment (docs/operations/split-deployment.md). A collector runs no daemon, so it gets no
+# propolis.env (the doc requires its absence); the gateway and shipper each load one env file.
+case "${PROPOLIS_ROLE:-single}" in
+    single) ;;
+    control-plane) SERVICE_ENV_FILES+=(gateway) ;;
+    collector)
+        kept=()
+        for name in "${SERVICE_ENV_FILES[@]}"; do
+            [ "$name" = propolis ] || kept+=("$name")
+        done
+        SERVICE_ENV_FILES=("${kept[@]}" shipper)
+        ;;
+    *) echo "error: PROPOLIS_ROLE must be single, control-plane or collector" >&2; exit 2 ;;
+esac
+
 log() { printf '==> env-files: %s\n' "$*"; }
 
 if [ ! -d "$ENV_DIR" ]; then

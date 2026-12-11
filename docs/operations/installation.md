@@ -38,7 +38,7 @@ toolchain (`1.96.1`, `rust-toolchain.toml`); see
 ## 2. Install
 
 ```
-sudo ./deploy/install.sh [--dry-run]
+sudo ./deploy/install.sh [--role single|control-plane|collector] [--dry-run]
 ```
 
 `install.sh` uses `set -euo pipefail` and is idempotent and self-correcting: it

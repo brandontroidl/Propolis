@@ -42,7 +42,11 @@
 #     script can make safely - see step 3 below, which creates the directories and prints the
 #     fstab lines the operator still needs to add.
 #
-# Usage: sudo ./install.sh [--dry-run]
+# Usage: sudo ./install.sh [--role single|control-plane|collector] [--dry-run]
+#   --role      What this host is (default single: everything on one box, the layout above).
+#               control-plane is single plus the gateway (binary, unit, account, directories) for a
+#               split deployment; collector is the sensors plus the shipper and none of the daemon,
+#               database, backup or feed pieces. docs/operations/split-deployment.md has the rest.
 #   --dry-run   Print every action this script would take without touching the system. Needs no
 #               privilege and does not require the release binaries to already be built.
 #               crates/sensor-framework/tests/deploy_test.rs runs this mode in CI to exercise the
@@ -53,15 +57,24 @@ set -euo pipefail
 # ---- args ----
 
 DRY_RUN=0
-if [ "$#" -gt 1 ]; then
-    echo "usage: $0 [--dry-run]" >&2
-    exit 2
-elif [ "${1:-}" = "--dry-run" ]; then
-    DRY_RUN=1
-elif [ -n "${1:-}" ]; then
-    echo "usage: $0 [--dry-run]" >&2
-    exit 2
-fi
+ROLE=single
+usage() { echo "usage: $0 [--role single|control-plane|collector] [--dry-run]" >&2; exit 2; }
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --dry-run) DRY_RUN=1 ;;
+        --role)
+            [ "$#" -ge 2 ] || usage
+            ROLE="$2"
+            shift
+            ;;
+        *) usage ;;
+    esac
+    shift
+done
+case "$ROLE" in
+    single | control-plane | collector) ;;
+    *) usage ;;
+esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${BUILD_DIR:-$SCRIPT_DIR/../target/release}"
@@ -93,7 +106,7 @@ fi
 # - see provision.sh's own header for why. Prints its own "1/9 creating OS users" /
 # "2/9 creating directories" / "3/9 creating spool directories" progress lines (verbatim from this
 # script's former inline blocks), so nothing further is logged here.
-run_provision() { DRY_RUN="$DRY_RUN" "$SCRIPT_DIR/provision.sh"; }
+run_provision() { DRY_RUN="$DRY_RUN" PROPOLIS_ROLE="$ROLE" "$SCRIPT_DIR/provision.sh"; }
 run_provision
 
 cat <<'EOF'
@@ -127,6 +140,17 @@ EOF
 
 log "4/9 installing binaries to /usr/local/bin"
 INSTALL_BINS=(propolis sensor-catchall sensor-ssh sensor-telnet sensor-redis sensor-adb sensor-http sensor-ftp sensor-smtp sensor-tftp sensor-mqtt sensor-dns sensor-cred propolis-watch)
+# The role decides the set: the list above is the single-box one.
+case "$ROLE" in
+    control-plane) INSTALL_BINS+=(gateway) ;;
+    collector)
+        kept=()
+        for bin in "${INSTALL_BINS[@]}"; do
+            [ "$bin" = propolis ] || kept+=("$bin")
+        done
+        INSTALL_BINS=("${kept[@]}" shipper)
+        ;;
+esac
 for bin in "${INSTALL_BINS[@]}"; do
     src="$BUILD_DIR/$bin"
     dst="/usr/local/bin/$bin"
@@ -160,8 +184,15 @@ run_provision_tls
 
 log "5/9 installing systemd units"
 for unit in propolis.service sensor-catchall.service sensor-ssh.service sensor-telnet.service sensor-redis.service sensor-adb.service sensor-http.service sensor-ftp.service sensor-smtp.service sensor-tftp.service sensor-mqtt.service sensor-dns.service sensor-cred.service; do
+    if [ "$ROLE" = collector ] && [ "$unit" = propolis.service ]; then
+        continue
+    fi
     run install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
 done
+case "$ROLE" in
+    control-plane) run install -m 0644 "$SCRIPT_DIR/gateway.service" /etc/systemd/system/gateway.service ;;
+    collector) run install -m 0644 "$SCRIPT_DIR/shipper.service" /etc/systemd/system/shipper.service ;;
+esac
 
 # ---- 6. logrotate config ----
 
@@ -174,25 +205,31 @@ run install -m 0755 "$SCRIPT_DIR/logrotate-guard.sh" /usr/local/sbin/propolis-lo
 for unit in propolis-logrotate.service propolis-logrotate.timer; do
     run install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
 done
-# The nightly backup, enabled in step 9 like rotation: it needs nothing the operator has not already
-# set for the daemon (it reads DATABASE_URL from propolis.env) and records "not configured" until
-# that exists.
-run install -m 0755 "$SCRIPT_DIR/backup.sh" /usr/local/sbin/propolis-backup
-for unit in propolis-backup.service propolis-backup.timer; do
-    run install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
-done
-# The owner-role migration (docs/operations/database-roles.md); inert until the operator splits
-# the database roles and writes /etc/propolis/migrate.env.
-run install -m 0755 "$SCRIPT_DIR/migrate.sh" /usr/local/sbin/propolis-migrate
 # Every Propolis unit names this in OnFailure=, so it is installed with them; it needs no enable.
 run install -m 0755 "$SCRIPT_DIR/alert.sh" /usr/local/sbin/propolis-alert
-# The public-feed push runs from the operator's cron as propolis-blocklist out of a root-owned copy
-# the account cannot edit (upgrade.sh refreshes it); inert until the operator adds the cron entry.
-run install -d -o root -g root -m 0755 /usr/local/lib/propolis
-run install -o root -g root -m 0755 "$SCRIPT_DIR/blocklist-sync.sh" /usr/local/lib/propolis/blocklist-sync.sh
-run install -o root -g root -m 0644 "$SCRIPT_DIR/blocklist-README.md" /usr/local/lib/propolis/blocklist-README.md
-# The off-host pull's forced command; inert until the operator adds a key for propolis-backup-pull.
-run install -m 0755 "$SCRIPT_DIR/backup-serve.sh" /usr/local/sbin/propolis-backup-serve
+# Collector: no database, daemon or feed here, so no backup, migration, blocklist or backup-pull
+# pieces (they would be inert, and a backup timer that records "not configured" forever is noise).
+if [ "$ROLE" != collector ]; then
+    # The nightly backup, enabled in step 9 like rotation: it needs nothing the operator has not
+    # already set for the daemon (it reads DATABASE_URL from propolis.env) and records "not
+    # configured" until that exists.
+    run install -m 0755 "$SCRIPT_DIR/backup.sh" /usr/local/sbin/propolis-backup
+    for unit in propolis-backup.service propolis-backup.timer; do
+        run install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
+    done
+    # The owner-role migration (docs/operations/database-roles.md); inert until the operator splits
+    # the database roles and writes /etc/propolis/migrate.env.
+    run install -m 0755 "$SCRIPT_DIR/migrate.sh" /usr/local/sbin/propolis-migrate
+    # The public-feed push runs from the operator's cron as propolis-blocklist out of a root-owned
+    # copy the account cannot edit (upgrade.sh refreshes it); inert until the operator adds the cron
+    # entry.
+    run install -d -o root -g root -m 0755 /usr/local/lib/propolis
+    run install -o root -g root -m 0755 "$SCRIPT_DIR/blocklist-sync.sh" /usr/local/lib/propolis/blocklist-sync.sh
+    run install -o root -g root -m 0644 "$SCRIPT_DIR/blocklist-README.md" /usr/local/lib/propolis/blocklist-README.md
+    # The off-host pull's forced command; inert until the operator adds a key for
+    # propolis-backup-pull.
+    run install -m 0755 "$SCRIPT_DIR/backup-serve.sh" /usr/local/sbin/propolis-backup-serve
+fi
 run install -m 0644 "$SCRIPT_DIR/propolis-alert@.service" /etc/systemd/system/propolis-alert@.service
 
 # ---- 7. fleet listener inventory ----
@@ -203,7 +240,11 @@ run install -m 0644 "$SCRIPT_DIR/propolis-alert@.service" /etc/systemd/system/pr
 # every check as unknown until upgrade.sh (or this script, re-run) regenerates it. That is the
 # truth at that moment, not a defect.
 log "7/9 deriving the fleet listener inventory"
-run "$SCRIPT_DIR/fleet-listeners.sh"
+if [ "$ROLE" = collector ]; then
+    log "role collector: no fleet pane here, skipped"
+else
+    run "$SCRIPT_DIR/fleet-listeners.sh"
+fi
 
 # ---- 8. deploy stamp ----
 
@@ -211,7 +252,11 @@ run "$SCRIPT_DIR/fleet-listeners.sh"
 # into itself; see deploy-stamp.sh's header. On a fresh install nothing has been restarted yet, so
 # the pane will read "restart required" until the operator enables the units - which is accurate.
 log "8/9 recording the deploy stamp"
-run "$SCRIPT_DIR/deploy-stamp.sh"
+if [ "$ROLE" = collector ]; then
+    log "role collector: no console reads a stamp here, skipped"
+else
+    run "$SCRIPT_DIR/deploy-stamp.sh"
+fi
 
 # ---- 9. reload systemd ----
 
@@ -221,7 +266,7 @@ run systemctl daemon-reload
 # The one thing this script enables: log rotation takes no operator input (no env file, no secret)
 # and an unrotated sensor log fills the disk, so it is not left to a step someone can forget.
 run systemctl enable --now propolis-logrotate.timer
-run systemctl enable --now propolis-backup.timer
+[ "$ROLE" = collector ] || run systemctl enable --now propolis-backup.timer
 
 if [ "$DRY_RUN" -eq 1 ]; then
     log "dry-run complete - no changes were made."

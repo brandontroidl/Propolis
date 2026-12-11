@@ -92,9 +92,9 @@ Several parts of the split are not finished. Read this before building anything.
   the library's default of 1975 to 4096, and the gateway checks no revocation list
   (`crates/provision-certs/src/lib.rs#provision`, `crates/collector-wire/src/tls.rs#server_config`).
   Cutting off a collector means creating a new CA and installing its files on both hosts.
-- **The installer does not know about roles.** `deploy/install.sh` and `deploy/provision.sh` create
-  no user, directory or unit for the gateway or the shipper; the steps below create them by hand.
-  `deploy/upgrade.sh` must not be run on a collector (see [Upgrading](#upgrading)).
+- **`upgrade.sh` does not know about roles.** `deploy/install.sh --role` sets up a control plane or
+  a collector (steps 1, 3 and 4), but `deploy/upgrade.sh` always provisions and restarts the
+  single-host layout and must not be run on a collector (see [Upgrading](#upgrading)).
 - **Quiet by default.** The gateway and the shipper log only errors unless `RUST_LOG` is set, so a
   healthy gateway prints nothing at all. The env files below set `RUST_LOG=info,rustls=error`: a set `RUST_LOG` replaces the built-in default that holds `rustls` and `russh` at `error`, so the example restates it for `rustls`.
 - **The malware fetcher runs on the control plane.** If you enable it, it fetches attacker URLs
@@ -108,20 +108,32 @@ Further limits that matter day to day are under [Known limitations](#known-limit
 ## 1. Build and install the binaries
 
 Build and install on both hosts as for a single host ([installation](installation.md)).
-`deploy/install.sh` installs the sensors, `propolis` and their unit files, but not the gateway, the
-shipper or `provision-certs`; after the build all three are in `target/release/`. From the top of
-the repository checkout:
+Build the gateway, the shipper and `provision-certs` as well (`cargo build --release`; all three
+end up in `target/release/`, and `provision-certs` is a deploy tool that is never installed).
+Then give `deploy/install.sh` the host's role, from the top of the repository checkout:
 
 ```sh
-# control plane
-sudo install -m 0755 target/release/gateway /usr/local/bin/gateway
-# collector
-sudo install -m 0755 target/release/shipper /usr/local/bin/shipper
+# control plane: everything a single host gets, plus the gateway
+sudo deploy/install.sh --role control-plane
+# collector: the sensors and the shipper, and none of the daemon
+sudo deploy/install.sh --role collector
 ```
 
-`install.sh` enables nothing, and neither host should enable what belongs to the other role: no
-sensor units on the control plane, and on the collector neither `propolis.service` nor an
-`/etc/propolis/propolis.env`, which is where the database credential would live.
+Without `--role` the installer does what it always did (`--role single`). `--dry-run` prints the
+actions for any role without touching the host. What each role adds or leaves out:
+
+| Role | Adds | Leaves out |
+| --- | --- | --- |
+| `control-plane` | `propolis-gateway` user, `/etc/propolis/certs`, `/var/spool/propolis/gateway`, `/var/lib/propolis/gateway`, `propolis` in the `propolis-gateway` group, an empty `gateway.env`, the `gateway` binary and `gateway.service` | nothing |
+| `collector` | `propolis-shipper` user in every sensor's group, `/etc/propolis/certs`, `/var/lib/propolis/shipper`, an empty `shipper.env`, the `shipper` binary and `shipper.service` | the `propolis` binary, unit and `propolis.env`, the backup and migration scripts and timer, the blocklist and backup-pull scripts, the fleet listener inventory and the deploy stamp |
+
+A collector still gets the `propolis` account and its directories, because provisioning is shared
+with the other roles; they hold nothing and no unit runs as it.
+
+`install.sh` enables nothing but the log rotation timer (and the backup timer, except on a
+collector), and neither host should enable what belongs to the other role: no sensor units on the
+control plane, and on the collector neither `propolis.service` nor an `/etc/propolis/propolis.env`,
+which is where the database credential would live.
 
 ## 2. Create the certificates
 
@@ -168,9 +180,11 @@ still holding the previous run's files can no longer connect.
 
 ## 3. Set up the control plane
 
-1. Create the gateway's user and the directories its unit expects (`deploy/gateway.service`).
-   All three must exist before the unit starts: it names them in `ReadOnlyPaths=` and
-   `ReadWritePaths=` without the `-` prefix that would let systemd skip a missing path.
+1. `install.sh --role control-plane` (step 1) already created the gateway's user and the
+   directories its unit expects (`deploy/gateway.service`); skip to step 2. On a host set up
+   another way, create them by hand. All three must exist before the unit starts: it names them in
+   `ReadOnlyPaths=` and `ReadWritePaths=` without the `-` prefix that would let systemd skip a
+   missing path.
 
    ```sh
    sudo useradd --system --no-create-home --shell /usr/sbin/nologin --user-group propolis-gateway
@@ -186,7 +200,8 @@ still holding the previous run's files can no longer connect.
    sudo install -m 0600 -o propolis-gateway -g propolis-gateway /root/propolis-certs/gateway.key /etc/propolis/certs/
    ```
 
-3. Write `/etc/propolis/gateway.env`, mode 0600, `root:root` (systemd reads it as root; nothing creates it on this host):
+3. Fill in `/etc/propolis/gateway.env`, mode 0600, `root:root` (systemd reads it as root; the installer
+   creates it empty, and creates no value in it):
 
    ```sh
    PROPOLIS_GATEWAY_BIND=0.0.0.0:9443
@@ -202,7 +217,8 @@ still holding the previous run's files can no longer connect.
    their default paths. Every gateway variable is in the
    [environment variable reference](../reference/environment-variables.md#gateway).
 
-4. Let intake read the spool. The gateway creates each collector's directory and file readable by
+4. Let intake read the spool (`--role control-plane` already did this; the command is the manual
+   form). The gateway creates each collector's directory and file readable by
    its own group (the unit's `UMask=0027`), so the `propolis` user needs that group. Without it,
    intake finds nothing to read and says nothing about it
    (`crates/log-tailer/src/tailer.rs#LogTailer::read_batch`).
@@ -258,7 +274,8 @@ captures files (`ssh`, `telnet`, `ftp`, `adb`), set `PROPOLIS_COLLECTOR_ID` to t
 well: today it only labels the capture records those sensors keep on the collector, but the deploy
 files expect it to match the shipper's. Then:
 
-1. Create the shipper's user, give it read access to every sensor's log through the sensors'
+1. `install.sh --role collector` (step 1) already did this step; the commands are the manual form.
+   Create the shipper's user, give it read access to every sensor's log through the sensors'
    groups, and create its state directory. A log the shipper cannot read ships nothing, with no
    error.
 
@@ -286,7 +303,8 @@ files expect it to match the shipper's. Then:
    rm -r ~/certs-in
    ```
 
-3. Write `/etc/propolis/shipper.env`, mode 0600, `root:root` (systemd reads it as root; nothing creates it on this host):
+3. Fill in `/etc/propolis/shipper.env`, mode 0600, `root:root` (systemd reads it as root; the installer
+   creates it empty, and creates no value in it):
 
    ```sh
    PROPOLIS_SHIPPER_GATEWAY_ADDR=203.0.113.10:9443
@@ -431,8 +449,8 @@ PROPOLIS_FLEET_PROBE_SOURCE_IPS=192.0.2.20
 
   The fetch is the script's: `main` and nothing else, so no tag or branch name the remote
   chooses reaches the clone or the terminal. The first two lines are the dirty check and the origin pin done by eye: this path writes no
-  deploy stamp, so the origin a collector's stamp records is the one `install.sh` saw and is
-  never refreshed (see [what the pull trusts](upgrade-rollback-and-dr.md#what-the-pull-trusts)).
+  deploy stamp, and a collector installed with `--role collector` has none (see
+  [what the pull trusts](upgrade-rollback-and-dr.md#what-the-pull-trusts)).
   Then, as root
   from the top of the same checkout (`sudo -i` would start you in `/root`, where these relative
   paths do not exist):

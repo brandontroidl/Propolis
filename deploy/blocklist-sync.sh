@@ -38,12 +38,32 @@
 #   PROPOLIS_BLOCKLIST_REPO       the git checkout that is pushed        (default below)
 #   PROPOLIS_BLOCKLIST_SSH_KEY    passphraseless deploy key used for the push (see below)
 #   PROPOLIS_BLOCKLIST_STATUS_DIR where the last-pushed marker is written (default below)
+#   PROPOLIS_BLOCKLIST_USER       the account a root run hands itself to (default propolis-blocklist;
+#                                 empty keeps a root run as root)
 set -euo pipefail
 # stat's %F type names are translated under other locales.
 export LC_ALL=C
 
 # Where this script lives, so it can publish its sibling README alongside the feed.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# Run by root (a crontab from before the dedicated account, or an operator's wrapper such as a
+# health-check ping around the cron job), the script hands itself to the dedicated account first.
+# Left as root it would write root-owned objects into the checkout's .git, and every later run as
+# propolis-blocklist would fail its push with "insufficient permission"; it would also read the
+# daemon's feed with root's reach, which the header's privilege boundary exists to avoid. The
+# account comes from PROPOLIS_BLOCKLIST_USER (empty turns the hand-off off); a box without the
+# account, or without setpriv, keeps the root run and its warning below. The marker makes the
+# re-run skip this block, so a failed drop can never loop.
+BLOCKLIST_USER="${PROPOLIS_BLOCKLIST_USER-propolis-blocklist}"
+if [ "$(id -u)" -eq 0 ] && [ -n "$BLOCKLIST_USER" ] && [ -z "${PROPOLIS_BLOCKLIST_DROPPED:-}" ] \
+   && command -v setpriv >/dev/null 2>&1 && account="$(getent passwd "$BLOCKLIST_USER")"; then
+  IFS=: read -r _ _ account_uid account_gid _ account_home _ <<<"$account"
+  echo "blocklist-sync: started as root; continuing as $BLOCKLIST_USER" >&2
+  exec setpriv --reuid="$account_uid" --regid="$account_gid" --init-groups --no-new-privs -- \
+    env HOME="$account_home" PROPOLIS_BLOCKLIST_DROPPED=1 \
+    bash "$SCRIPT_DIR/$(basename "$0")" "$@"
+fi
 
 # The publisher's formats, one file per feed each (crates/feed/src/publisher.rs, write_tier); a
 # test holds this list to the publisher's.

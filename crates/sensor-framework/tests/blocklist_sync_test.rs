@@ -208,6 +208,10 @@ impl Fixture {
             .env("PROPOLIS_FEED_OUTPUT_DIR", self.feed())
             .env("PROPOLIS_BLOCKLIST_REPO", self.repo())
             .env("PROPOLIS_BLOCKLIST_STATUS_DIR", self.status())
+            // The hand-off to the dedicated account is off unless a test turns it on, so a host
+            // that has the account cannot change what the other tests exercise.
+            .env("PROPOLIS_BLOCKLIST_USER", "")
+            .env_remove("PROPOLIS_BLOCKLIST_DROPPED")
             .env_remove("PROPOLIS_BLOCKLIST_SSH_KEY")
             .env_remove("SSH_AUTH_SOCK")
             .env_remove("GIT_DIR")
@@ -767,6 +771,99 @@ fn a_root_run_writes_the_marker_as_the_status_directorys_owner() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// A root run hands itself to the dedicated account before touching anything, with that account's
+/// home as `HOME` (the push's known_hosts and keys live there), and runs once: the marker the
+/// re-run carries stops a second hand-off. As in the test above, `id` reports 0 and `setpriv` is a
+/// recording stand-in; the account is the test user's own so `getent` finds it.
+#[test]
+fn a_root_run_hands_itself_to_the_dedicated_account_once() {
+    let fx = Fixture::new();
+    let shim = fx.root().join("rootshim");
+    std::fs::create_dir_all(&shim).unwrap();
+    let id = shim.join("id");
+    std::fs::write(
+        &id,
+        "#!/bin/sh\nif [ \"$1\" = -u ]; then echo 0; else exec /usr/bin/id \"$@\"; fi\n",
+    )
+    .unwrap();
+    let setpriv = shim.join("setpriv");
+    let log = fx.root().join("setpriv.log");
+    std::fs::write(
+        &setpriv,
+        format!(
+            "#!/bin/bash\nprintf '%s\\n' \"$*\" >>\"{}\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    for p in [&id, &setpriv] {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        shim.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let account = String::from_utf8(
+        Command::new("/usr/bin/id")
+            .arg("-un")
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    let out = fx.run_with(&[("PATH", &path), ("PROPOLIS_BLOCKLIST_USER", &account)]);
+    assert_ok(&out);
+    let recorded = std::fs::read_to_string(&log).expect("the hand-off went through setpriv");
+    assert_eq!(
+        recorded
+            .lines()
+            .filter(|l| l.contains("--init-groups"))
+            .count(),
+        1,
+        "handed off exactly once: {recorded}"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(&format!("continuing as {account}")),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        fx.status().join("last-pushed").is_file(),
+        "the re-run published and recorded the push"
+    );
+}
+
+/// With the account missing (or the hand-off turned off) a root run keeps working as root and
+/// says so, as before: the guard must not turn an old crontab into a silent no-op.
+#[test]
+fn a_root_run_without_the_dedicated_account_still_runs_with_the_warning() {
+    let fx = Fixture::new();
+    let shim = fx.root().join("rootshim");
+    std::fs::create_dir_all(&shim).unwrap();
+    let id = shim.join("id");
+    std::fs::write(
+        &id,
+        "#!/bin/sh\nif [ \"$1\" = -u ]; then echo 0; else exec /usr/bin/id \"$@\"; fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&id, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        shim.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = fx.run_with(&[
+        ("PATH", &path),
+        ("PROPOLIS_BLOCKLIST_USER", "no-such-account-propolis"),
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("continuing as"), "{stderr}");
+    assert!(stderr.contains("WARNING running as root"), "{stderr}");
 }
 
 /// A file past the per-file cap is refused before it is read (sparse, so the test writes nothing).

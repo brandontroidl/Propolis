@@ -66,6 +66,12 @@
 
 ### Fixed
 
+- **`blocklist-sync.sh` run as root hands itself to `propolis-blocklist`** - a root run (an old
+  crontab, or a wrapper around the cron job) left root-owned objects in the checkout's `.git`, so
+  every later push by the account failed with "insufficient permission". The script now re-runs as
+  the account before it reads the feed or touches the checkout, and falls back to the old root run
+  with its warning where the account or `setpriv` is missing (`deploy/blocklist-sync.sh`,
+  `docs/operations/routine-procedures.md`).
 - **A probe line from one collector no longer confirms every collector's listener** - confirmation
   was keyed by sensor name alone, so a working ssh on one site turned the ssh row of every other
   site green. A line read from a collector's spool now confirms only that collector's rows

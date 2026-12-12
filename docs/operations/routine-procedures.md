@@ -208,11 +208,17 @@ short interval costs only a few seconds of cron time. Each run refreshes the las
 Moving an existing root crontab: `chown -R propolis-blocklist:propolis-blocklist`
 the checkout, move the deploy key into `/var/lib/propolis-blocklist` owned by the
 account (mode `0600`), copy root's `known_hosts` entry for the remote into
-`/var/lib/propolis-blocklist/.ssh/known_hosts`, and move the crontab entry. The script still runs
-as root, with a warning in its log, so an old crontab keeps publishing until then. A root run
-still records the push: it drops to the owner of the status directory
-(`propolis-blocklist`) for that one write, using `setpriv` (util-linux), so the marker
-stays owned by the account and `feed-push-stale` keeps working. The script also needs `perl`
+`/var/lib/propolis-blocklist/.ssh/known_hosts`, and move the crontab entry. A run started as
+root (an old crontab, or a wrapper such as a health-check ping run as root around the cron job)
+hands itself to `propolis-blocklist` before it reads the feed or touches the checkout, using
+`setpriv` (util-linux), and logs `started as root; continuing as propolis-blocklist`. So it can no
+longer leave root-owned objects in the checkout's `.git`, which is what made later pushes fail
+with "insufficient permission". The account's own home, key and `known_hosts` are what the push
+then uses, so the setup above must already be done. On a box without the account or without
+`setpriv` the script runs as root with a warning, as before. `PROPOLIS_BLOCKLIST_USER` names the
+account; set it empty to keep a root run as root. A root run that does not hand off still records
+the push by dropping to the status directory's owner for that one write, so the marker stays
+owned by the account and `feed-push-stale` keeps working. The script also needs `perl`
 (`perl-base` is part of every Debian install; on Fedora install `perl`, which `git-core` does not
 pull in): it opens each feed file without following links or blocking and copies from that one
 handle. Without it every run refuses with "perl is not installed" and nothing is pushed.

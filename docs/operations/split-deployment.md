@@ -92,9 +92,6 @@ Several parts of the split are not finished. Read this before building anything.
   the library's default of 1975 to 4096, and the gateway checks no revocation list
   (`crates/provision-certs/src/lib.rs#provision`, `crates/collector-wire/src/tls.rs#server_config`).
   Cutting off a collector means creating a new CA and installing its files on both hosts.
-- **`upgrade.sh` does not know about roles.** `deploy/install.sh --role` sets up a control plane or
-  a collector (steps 1, 3 and 4), but `deploy/upgrade.sh` always provisions and restarts the
-  single-host layout and must not be run on a collector (see [Upgrading](#upgrading)).
 - **Quiet by default.** The gateway and the shipper log only errors unless `RUST_LOG` is set, so a
   healthy gateway prints nothing at all. The env files below set `RUST_LOG=info,rustls=error`: a set `RUST_LOG` replaces the built-in default that holds `rustls` and `russh` at `error`, so the example restates it for `rustls`.
 - **The malware fetcher runs on the control plane.** If you enable it, it fetches attacker URLs
@@ -436,49 +433,16 @@ PROPOLIS_FLEET_PROBE_SOURCE_IPS=192.0.2.20
   avoids both gaps.
 - **Control plane.** `deploy/upgrade.sh` works as on a single host: it reinstalls and restarts
   `gateway.service` because the unit is enabled, then restarts `propolis`.
-- **Collector.** Do not run `deploy/upgrade.sh`. It restarts `propolis.service` on every host
-  (`deploy/upgrade.sh#systemctl restart propolis.service`), which on a collector either fails,
-  stopping the script before it restarts the shipper, or starts the daemon if a `propolis.env`
-  exists. Instead, as the owner of the checkout, fetch and fast-forward by hand with the same
-  checks `upgrade.sh` makes, then build:
-
-  ```sh
-  git status --porcelain --untracked-files=normal   # must print nothing
-  git remote get-url origin                         # must be the remote you expect
-  git fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
-  # only with /etc/propolis/upgrade-signers on this box (see "Signed upgrades")
-  git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=/etc/propolis/upgrade-signers \
-      -c gpg.ssh.program=ssh-keygen -c gpg.program=/bin/false -c gpg.x509.program=/bin/false \
-      verify-commit refs/remotes/origin/main
-  git merge --ff-only refs/remotes/origin/main
-  cargo build --release --workspace --locked
-  ```
-
-  The fetch is the script's: `main` and nothing else, so no tag or branch name the remote
-  chooses reaches the clone or the terminal. The first two lines are the dirty check and the origin pin done by eye: this path writes no
-  deploy stamp, and a collector installed with `--role collector` has none (see
-  [what the pull trusts](upgrade-rollback-and-dr.md#what-the-pull-trusts)).
-  Then, as root
-  from the top of the same checkout (`sudo -i` would start you in `/root`, where these relative
-  paths do not exist):
-
-  ```sh
-  for bin in sensor-catchall sensor-ssh sensor-telnet sensor-redis sensor-adb sensor-http sensor-ftp sensor-smtp sensor-tftp sensor-mqtt sensor-dns sensor-cred shipper; do
-      install -m 0755 "target/release/$bin" "/usr/local/bin/$bin"
-  done
-  ./deploy/provision.sh
-  install -m 0644 deploy/sensor-*.service deploy/shipper.service /etc/systemd/system/
-  install -m 0644 deploy/logrotate-sensors.conf /etc/logrotate.d/propolis-sensors
-  install -m 0755 deploy/logrotate-guard.sh /usr/local/sbin/propolis-logrotate-guard
-  install -m 0644 deploy/propolis-logrotate.service deploy/propolis-logrotate.timer /etc/systemd/system/
-  systemctl daemon-reload
-  systemctl enable --now propolis-logrotate.timer
-  ```
-
-  The guard goes in with the policy: the policy calls it before every rotation, so a missing
-  guard stops every sensor log from rotating.
-
-  Then restart each enabled sensor unit, and `shipper.service` last.
+- **Collector.** `deploy/upgrade.sh` reads the role `install.sh` recorded in
+  `/etc/propolis/role` (`deploy/upgrade.sh#ROLE_FILE`) and, for `collector`, makes the same pull
+  checks and then installs and restarts only the sensors and the shipper: no daemon binary or unit,
+  no backup, migration, blocklist, fleet inventory, deploy stamp or configuration check, and the
+  shipper restarts last. The record is written by `install.sh` for every role. On a box installed
+  before it existed, write it once with `echo collector | sudo tee /etc/propolis/role`: with no
+  record the script assumes a single host, and it stops before building when it finds
+  `shipper.service` enabled and `propolis.service` not, because a single-host upgrade would start
+  the daemon there. A record that holds anything but `single`, `control-plane` or `collector` stops
+  it the same way.
 
   Until a collector's shipper is upgraded, its sensors' `sensor_stats` counters on the control
   plane are only as trustworthy as its least trusted sensor. The control plane reads the whole

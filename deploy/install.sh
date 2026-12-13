@@ -258,6 +258,18 @@ else
     run "$SCRIPT_DIR/deploy-stamp.sh"
 fi
 
+# ---- 8b. role record ----
+
+# upgrade.sh reads this to know which pieces of the layout to refresh and restart: without it a
+# collector would be upgraded as a single host, which starts the daemon there. Not a secret, so it
+# is world-readable like the rest of the layout.
+if [ "$DRY_RUN" -eq 1 ]; then
+    printf '[dry-run] record the role in /etc/propolis/role\n'
+else
+    printf '%s\n' "$ROLE" > /etc/propolis/role
+    chmod 0644 /etc/propolis/role
+fi
+
 # ---- 9. reload systemd ----
 
 log "9/9 reloading systemd unit files"

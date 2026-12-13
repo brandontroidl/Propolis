@@ -6943,3 +6943,325 @@ fn every_deploy_script_is_executable_except_the_sourced_libraries() {
         "deploy scripts without the executable bit (git update-index --chmod=+x): {not_executable:?}"
     );
 }
+
+// ---- upgrade.sh by role ----
+//
+// The real script, run past its pull against stubs: every path it writes to is redirected into a
+// scratch directory, the helper scripts and the toolchain are recorders, and `systemctl` answers
+// `is-enabled` from ENABLED_UNITS. What each role did is read from the recorded calls and from
+// what landed in the scratch install directories.
+
+struct RoleRun {
+    work: tempfile::TempDir,
+    output: Output,
+}
+
+impl RoleRun {
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.work.path().join("calls.log")).unwrap_or_default()
+    }
+    fn installed(&self, dir: &str) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.work.path().join(dir))
+            .map(|rd| {
+                rd.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+    fn stderr(&self) -> String {
+        String::from_utf8_lossy(&self.output.stderr).into_owned()
+    }
+}
+
+fn upgrade_as_role(role_record: Option<&str>, enabled_units: &[&str]) -> RoleRun {
+    use std::os::unix::fs::PermissionsExt;
+    let work = tempfile::tempdir().unwrap();
+    let w = work.path();
+    let write_exec = |path: PathBuf, body: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let log = w.join("calls.log");
+    let ws = w.to_str().unwrap();
+    for dir in [
+        "usr/local/bin",
+        "usr/local/sbin",
+        "etc/systemd/system",
+        "etc/logrotate.d",
+        "var/lib/propolis",
+        "root/etc/propolis",
+    ] {
+        std::fs::create_dir_all(w.join(dir)).unwrap();
+    }
+    let script = deploy_file("upgrade.sh")
+        .replace("/usr/local/", &format!("{ws}/usr/local/"))
+        .replace("/etc/systemd/", &format!("{ws}/etc/systemd/"))
+        .replace("/etc/logrotate.d/", &format!("{ws}/etc/logrotate.d/"))
+        .replace("/var/lib/propolis/", &format!("{ws}/var/lib/propolis/"));
+    write_exec(w.join("repo/deploy/upgrade.sh"), &script);
+    for f in [
+        "propolis.service",
+        "gateway.service",
+        "shipper.service",
+        "logrotate-sensors.conf",
+        "logrotate-guard.sh",
+        "propolis-logrotate.service",
+        "propolis-logrotate.timer",
+        "propolis-backup.service",
+        "propolis-backup.timer",
+        "propolis-alert@.service",
+        "migrate.sh",
+        "alert.sh",
+        "blocklist-sync.sh",
+        "blocklist-README.md",
+        "backup-serve.sh",
+    ] {
+        write_exec(w.join("repo/deploy").join(f), "");
+    }
+    for sensor in [
+        "catchall", "ssh", "telnet", "redis", "adb", "http", "ftp", "smtp", "tftp", "mqtt", "dns",
+        "cred",
+    ] {
+        write_exec(w.join(format!("repo/deploy/sensor-{sensor}.service")), "");
+        write_exec(
+            w.join(format!("repo/target/release/sensor-{sensor}")),
+            "#!/bin/sh\n",
+        );
+    }
+    for bin in [
+        "propolis",
+        "gateway",
+        "shipper",
+        "propolis-watch",
+        "provision-certs",
+    ] {
+        write_exec(w.join("repo/target/release").join(bin), "#!/bin/sh\n");
+    }
+    for helper in [
+        "provision.sh",
+        "provision-tls.sh",
+        "fleet-listeners.sh",
+        "backup.sh",
+        "rollback.sh",
+        "deploy-stamp.sh",
+        "config-check.sh",
+    ] {
+        write_exec(
+            w.join("repo/deploy").join(helper),
+            &format!(
+                "#!/bin/sh\necho \"CALL {helper} role=$PROPOLIS_ROLE $*\" >> \"{}\"\n",
+                log.display()
+            ),
+        );
+    }
+    write_exec(
+        w.join("bin/cargo"),
+        &format!(
+            "#!/bin/sh\necho \"CALL cargo $*\" >> \"{}\"\n",
+            log.display()
+        ),
+    );
+    write_exec(
+        w.join("bin/sudo"),
+        "#!/bin/sh\nif [ \"$1\" = -u ]; then shift 2; fi\nexec \"$@\"\n",
+    );
+    write_exec(
+        w.join("bin/systemctl"),
+        &format!(
+            "#!/bin/sh\necho \"CALL systemctl $*\" >> \"{}\"\n\
+             if [ \"$1\" = is-enabled ]; then\n  for u in $ENABLED_UNITS; do [ \"$u\" = \"$3\" ] && exit 0; done\n  exit 1\nfi\nexit 0\n",
+            log.display()
+        ),
+    );
+    if let Some(role) = role_record {
+        std::fs::write(w.join("root/etc/propolis/role"), role).unwrap();
+    }
+    let output = Command::new("bash")
+        .arg(w.join("repo/deploy/upgrade.sh"))
+        .env(
+            "PATH",
+            format!("{ws}/bin:{}", std::env::var("PATH").unwrap_or_default()),
+        )
+        .env("PROPOLIS_UPGRADE_REEXEC", "1")
+        .env("PROPOLIS_UPGRADE_PULLED_AT", "2026-01-01T00:00:00Z")
+        .env(
+            "PROPOLIS_UPGRADE_ORIGIN_URL",
+            "https://example.invalid/repo",
+        )
+        .env("PROPOLIS_UPGRADE_ROOT", w.join("root"))
+        .env("ENABLED_UNITS", enabled_units.join(" "))
+        .output()
+        .expect("failed to run upgrade.sh");
+    RoleRun { work, output }
+}
+
+#[test]
+fn upgrade_without_a_role_record_is_the_single_host_upgrade() {
+    let run = upgrade_as_role(None, &[]);
+    assert!(run.output.status.success(), "stderr: {}", run.stderr());
+    let bins = run.installed("usr/local/bin");
+    for bin in [
+        "propolis",
+        "gateway",
+        "shipper",
+        "sensor-ssh",
+        "propolis-watch",
+    ] {
+        assert!(
+            bins.contains(&bin.to_string()),
+            "{bin} missing from {bins:?}"
+        );
+    }
+    let calls = run.calls();
+    assert!(calls.contains("provision.sh role=single"), "{calls}");
+    for step in [
+        "backup.sh",
+        "fleet-listeners.sh",
+        "deploy-stamp.sh",
+        "config-check.sh",
+    ] {
+        assert!(
+            calls.contains(step),
+            "single must still run {step}: {calls}"
+        );
+    }
+    assert!(
+        calls.contains("systemctl stop propolis.service")
+            || calls.contains("systemctl restart propolis.service"),
+        "{calls}"
+    );
+}
+
+#[test]
+fn upgrade_on_a_control_plane_installs_the_gateway_and_not_the_shipper() {
+    let run = upgrade_as_role(Some("control-plane\n"), &["gateway.service"]);
+    assert!(run.output.status.success(), "stderr: {}", run.stderr());
+    let bins = run.installed("usr/local/bin");
+    assert!(bins.contains(&"gateway".to_string()), "{bins:?}");
+    assert!(bins.contains(&"propolis".to_string()), "{bins:?}");
+    assert!(!bins.contains(&"shipper".to_string()), "{bins:?}");
+    let calls = run.calls();
+    assert!(calls.contains("provision.sh role=control-plane"), "{calls}");
+    assert!(
+        calls.contains("systemctl restart gateway.service"),
+        "{calls}"
+    );
+    assert!(calls.contains("backup.sh"), "{calls}");
+    assert!(
+        run.installed("etc/systemd/system")
+            .contains(&"gateway.service".to_string()),
+        "an enabled gateway unit is refreshed"
+    );
+}
+
+/// The defect this pins: a collector upgraded as a single host got the daemon's unit installed and
+/// started, a backup of a database it does not have, and a console stamp nothing reads.
+#[test]
+fn upgrade_on_a_collector_never_touches_the_daemon_side() {
+    let run = upgrade_as_role(
+        Some("collector\n"),
+        &["shipper.service", "sensor-ssh.service"],
+    );
+    assert!(run.output.status.success(), "stderr: {}", run.stderr());
+    let bins = run.installed("usr/local/bin");
+    assert!(bins.contains(&"shipper".to_string()), "{bins:?}");
+    assert!(bins.contains(&"sensor-ssh".to_string()), "{bins:?}");
+    for absent in ["propolis", "gateway"] {
+        assert!(
+            !bins.contains(&absent.to_string()),
+            "{absent} installed on a collector: {bins:?}"
+        );
+    }
+    let units = run.installed("etc/systemd/system");
+    for absent in [
+        "propolis.service",
+        "propolis-backup.service",
+        "propolis-backup.timer",
+    ] {
+        assert!(
+            !units.contains(&absent.to_string()),
+            "{absent} installed on a collector: {units:?}"
+        );
+    }
+    assert!(units.contains(&"shipper.service".to_string()), "{units:?}");
+    let sbin = run.installed("usr/local/sbin");
+    assert!(
+        !sbin
+            .iter()
+            .any(|f| f == "propolis-migrate" || f == "propolis-backup"),
+        "{sbin:?}"
+    );
+    let calls = run.calls();
+    assert!(calls.contains("provision.sh role=collector"), "{calls}");
+    assert!(
+        calls.contains("systemctl restart shipper.service"),
+        "{calls}"
+    );
+    assert!(
+        calls.contains("systemctl restart sensor-ssh.service"),
+        "{calls}"
+    );
+    for forbidden in [
+        "backup.sh",
+        "fleet-listeners.sh",
+        "deploy-stamp.sh",
+        "config-check.sh",
+        "propolis-backup.timer",
+        "propolis.service",
+        "gateway.service restart",
+    ] {
+        assert!(
+            !calls.contains(forbidden),
+            "a collector ran `{forbidden}`: {calls}"
+        );
+    }
+}
+
+#[test]
+fn upgrade_refuses_a_shipper_with_no_daemon_and_no_role_record() {
+    let run = upgrade_as_role(None, &["shipper.service"]);
+    assert!(!run.output.status.success());
+    assert!(
+        run.stderr().contains("looks like a collector"),
+        "{}",
+        run.stderr()
+    );
+    assert!(
+        !run.calls().contains("cargo"),
+        "nothing is built before the refusal: {}",
+        run.calls()
+    );
+    // The same units with a daemon beside them are a single box migrating, which is allowed.
+    let both = upgrade_as_role(None, &["shipper.service", "propolis.service"]);
+    assert!(both.output.status.success(), "stderr: {}", both.stderr());
+}
+
+#[test]
+fn upgrade_refuses_a_role_record_it_does_not_recognise() {
+    let run = upgrade_as_role(Some("collecter\n"), &[]);
+    assert!(!run.output.status.success());
+    assert!(
+        run.stderr()
+            .contains("must hold single, control-plane or collector"),
+        "{}",
+        run.stderr()
+    );
+    assert!(!run.calls().contains("cargo"), "{}", run.calls());
+}
+
+#[test]
+fn install_records_its_role_where_upgrade_reads_it() {
+    let install = deploy_file("install.sh");
+    let upgrade = deploy_file("upgrade.sh");
+    assert!(
+        install.contains("> /etc/propolis/role"),
+        "install.sh must record the role"
+    );
+    assert!(
+        upgrade.contains("etc/propolis/role"),
+        "upgrade.sh must read it"
+    );
+}

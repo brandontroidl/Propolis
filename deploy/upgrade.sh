@@ -3,8 +3,9 @@
 # In-place upgrade: pull, build, replace binaries, reinstall unit files + logrotate policy,
 # daemon-reload, restart services.
 # Safe to run on a live node - restarts are sequenced: sensors, then gateway, propolis, and the
-# shipper last. Not for a split deployment's collector, which must not run propolis: see
-# docs/operations/split-deployment.md. Runs deploy/provision.sh itself before restarting
+# shipper last. The host's role comes from /etc/propolis/role, which install.sh --role writes
+# (none means a single host): a collector gets the sensors and the shipper and nothing of the
+# daemon, see docs/operations/split-deployment.md. Runs deploy/provision.sh itself before restarting
 # anything, so a directory or user a change added since the last install/upgrade (e.g. a new
 # sensor's spool dir) always exists before the unit that needs it restarts - no longer assumes
 # install.sh already provisioned it.
@@ -486,15 +487,58 @@ else
 fi
 # END pull-and-reexec
 
+# SP-A (collector/control-plane split): gateway and shipper are new binaries alongside the
+# sensors and the unified daemon. This is the full list, which a single box installs; the role
+# block below narrows it to what the host's role runs.
+INSTALL_BINS=(propolis sensor-catchall sensor-ssh sensor-telnet sensor-redis sensor-adb sensor-http sensor-ftp sensor-smtp sensor-tftp sensor-mqtt sensor-dns sensor-cred gateway shipper propolis-watch)
+
+# What this host is, as install.sh --role recorded it. No record means a box installed before the
+# split existed, which is a single host: that is the layout this script always assumed. The one
+# thing that does not pass as single is a shipper with no daemon, which is a collector that lost
+# (or never had) its record: the single-host steps below would start the daemon on it.
+# BEGIN role
+ROLE_FILE="$ROOT/etc/propolis/role"
+if [ -e "$ROLE_FILE" ]; then
+    ROLE="$(tr -d '[:space:]' < "$ROLE_FILE")"
+    case "$ROLE" in
+        single | control-plane | collector) ;;
+        *)
+            echo "error: $ROLE_FILE says '${ROLE:0:40}'; it must hold single, control-plane or collector" >&2
+            exit 1
+            ;;
+    esac
+else
+    ROLE=single
+    if systemctl is-enabled --quiet shipper.service 2>/dev/null \
+        && ! systemctl is-enabled --quiet propolis.service 2>/dev/null; then
+        echo "error: shipper.service is enabled and propolis.service is not, so this looks like a collector, but $ROLE_FILE is missing" >&2
+        echo "write the role (echo collector > $ROLE_FILE) and run again; a single-host upgrade would start the daemon here" >&2
+        exit 1
+    fi
+fi
+case "$ROLE" in
+    control-plane)
+        kept=()
+        for bin in "${INSTALL_BINS[@]}"; do
+            [ "$bin" = shipper ] || kept+=("$bin")
+        done
+        INSTALL_BINS=("${kept[@]}")
+        ;;
+    collector)
+        kept=()
+        for bin in "${INSTALL_BINS[@]}"; do
+            case "$bin" in propolis | gateway) ;; *) kept+=("$bin") ;; esac
+        done
+        INSTALL_BINS=("${kept[@]}")
+        ;;
+esac
+# provision.sh and env-files.sh read the role from here.
+export PROPOLIS_ROLE="$ROLE"
+echo "==> role: $ROLE"
+# END role
+
 echo "==> building release"
 as_owner cargo build --release --workspace --locked
-
-# SP-A (collector/control-plane split): gateway and shipper are new binaries alongside the
-# sensors and the unified daemon. A single-box migration installs and restarts every unit on this
-# one host, so this list covers both topologies at once - a box running only the collector role
-# (or only the control-plane role) simply has no unit file for the other side's binaries and the
-# is-enabled guard below skips restarting what was never enabled.
-INSTALL_BINS=(propolis sensor-catchall sensor-ssh sensor-telnet sensor-redis sensor-adb sensor-http sensor-ftp sensor-smtp sensor-tftp sensor-mqtt sensor-dns sensor-cred gateway shipper propolis-watch)
 
 # Before anything is installed, so a failure here (set -e) leaves the box exactly as it was, and
 # before propolis restarts, so the dump is of the schema the running release knows: migrations run
@@ -509,7 +553,9 @@ echo "==> backing up before the upgrade"
 BACKUP_STATUS=/var/lib/propolis/backup-status/last-success
 set_in_status() { sed -n 's/.*"set":"\([^"]*-pre-upgrade\)".*/\1/p' "$BACKUP_STATUS" 2>/dev/null || true; }
 PRE_UPGRADE_SET=""
-if [ "${PROPOLIS_UPGRADE_SKIP_BACKUP:-0}" = 1 ]; then
+if [ "$ROLE" = collector ]; then
+    echo "    role collector: no database here, nothing to back up"
+elif [ "${PROPOLIS_UPGRADE_SKIP_BACKUP:-0}" = 1 ]; then
     echo "    skipped (PROPOLIS_UPGRADE_SKIP_BACKUP=1): this upgrade keeps no database to roll back to"
 else
     before="$(set_in_status)"
@@ -552,7 +598,11 @@ PROVISION_CERTS_BIN="$BUILD_DIR/provision-certs" "$SCRIPT_DIR/provision-tls.sh"
 # bind variables rather than hand-maintained in propolis.env, so the fleet pane describes the
 # listeners this box actually runs; see fleet-listeners.sh's header.
 echo "==> deriving the fleet listener inventory"
-"$SCRIPT_DIR/fleet-listeners.sh"
+if [ "$ROLE" = collector ]; then
+    echo "    role collector: no fleet pane here, skipped"
+else
+    "$SCRIPT_DIR/fleet-listeners.sh"
+fi
 
 # Unit files and the logrotate policy are deliverables of a release just like the binaries: a
 # hardening directive, a new ReadWritePaths grant, or a changed ExecStart merged to main never
@@ -563,6 +613,9 @@ echo "==> deriving the fleet listener inventory"
 # where they are already enabled, matching the is-enabled restart guards below.
 echo "==> installing systemd units and logrotate config"
 for unit in propolis.service sensor-catchall.service sensor-ssh.service sensor-telnet.service sensor-redis.service sensor-adb.service sensor-http.service sensor-ftp.service sensor-smtp.service sensor-tftp.service sensor-mqtt.service sensor-dns.service sensor-cred.service; do
+    if [ "$ROLE" = collector ] && [ "$unit" = propolis.service ]; then
+        continue
+    fi
     install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
 done
 for unit in gateway.service shipper.service; do
@@ -580,23 +633,27 @@ install -m 0755 "$SCRIPT_DIR/logrotate-guard.sh" /usr/local/sbin/propolis-logrot
 for unit in propolis-logrotate.service propolis-logrotate.timer; do
     install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
 done
-# The nightly backup, installed and enabled the same way (after the reload below).
-install -m 0755 "$SCRIPT_DIR/backup.sh" /usr/local/sbin/propolis-backup
-for unit in propolis-backup.service propolis-backup.timer; do
-    install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
-done
-# The owner-role migration, run below between stopping and starting propolis where the roles are
-# split; inert where /etc/propolis/migrate.env names no owner URL.
-install -m 0755 "$SCRIPT_DIR/migrate.sh" /usr/local/sbin/propolis-migrate
+# Collector: no database, daemon or feed here, so none of the backup, migration, blocklist or
+# backup-pull pieces (install.sh skips the same set).
+if [ "$ROLE" != collector ]; then
+    # The nightly backup, installed and enabled the same way (after the reload below).
+    install -m 0755 "$SCRIPT_DIR/backup.sh" /usr/local/sbin/propolis-backup
+    for unit in propolis-backup.service propolis-backup.timer; do
+        install -m 0644 "$SCRIPT_DIR/$unit" "/etc/systemd/system/$unit"
+    done
+    # The owner-role migration, run below between stopping and starting propolis where the roles are
+    # split; inert where /etc/propolis/migrate.env names no owner URL.
+    install -m 0755 "$SCRIPT_DIR/migrate.sh" /usr/local/sbin/propolis-migrate
+    # The public-feed push runs from the operator's cron as propolis-blocklist out of a root-owned copy
+    # the account cannot edit; refreshed here so the copy never goes stale behind the checkout.
+    install -d -o root -g root -m 0755 /usr/local/lib/propolis
+    install -o root -g root -m 0755 "$SCRIPT_DIR/blocklist-sync.sh" /usr/local/lib/propolis/blocklist-sync.sh
+    install -o root -g root -m 0644 "$SCRIPT_DIR/blocklist-README.md" /usr/local/lib/propolis/blocklist-README.md
+    # The off-host pull's forced command; inert until the operator adds a key for propolis-backup-pull.
+    install -m 0755 "$SCRIPT_DIR/backup-serve.sh" /usr/local/sbin/propolis-backup-serve
+fi
 # Every Propolis unit names this in OnFailure=; installed with them, nothing to enable.
 install -m 0755 "$SCRIPT_DIR/alert.sh" /usr/local/sbin/propolis-alert
-# The public-feed push runs from the operator's cron as propolis-blocklist out of a root-owned copy
-# the account cannot edit; refreshed here so the copy never goes stale behind the checkout.
-install -d -o root -g root -m 0755 /usr/local/lib/propolis
-install -o root -g root -m 0755 "$SCRIPT_DIR/blocklist-sync.sh" /usr/local/lib/propolis/blocklist-sync.sh
-install -o root -g root -m 0644 "$SCRIPT_DIR/blocklist-README.md" /usr/local/lib/propolis/blocklist-README.md
-# The off-host pull's forced command; inert until the operator adds a key for propolis-backup-pull.
-install -m 0755 "$SCRIPT_DIR/backup-serve.sh" /usr/local/sbin/propolis-backup-serve
 install -m 0644 "$SCRIPT_DIR/propolis-alert@.service" /etc/systemd/system/propolis-alert@.service
 
 # After every step that can fail (the build, and every install above), and before the restarts, so
@@ -610,8 +667,12 @@ install -m 0644 "$SCRIPT_DIR/propolis-alert@.service" /etc/systemd/system/propol
 # runs as root, which git refuses the owner's checkout unless sudo's SUDO_UID happens to name the
 # owner, and an origin it could not read would be recorded as empty and refused next time.
 echo "==> recording the deploy stamp"
-PROPOLIS_DEPLOY_PULLED_AT="$PULLED_AT" PROPOLIS_DEPLOY_ORIGIN_URL="$ORIGIN_URL" \
-    "$SCRIPT_DIR/deploy-stamp.sh" "$REPO_DIR" "$STAMP_FILE"
+if [ "$ROLE" = collector ]; then
+    echo "    role collector: no console reads a stamp here, skipped"
+else
+    PROPOLIS_DEPLOY_PULLED_AT="$PULLED_AT" PROPOLIS_DEPLOY_ORIGIN_URL="$ORIGIN_URL" \
+        "$SCRIPT_DIR/deploy-stamp.sh" "$REPO_DIR" "$STAMP_FILE"
+fi
 
 # Before any restart, or the restarts would start the OLD unit definitions.
 echo "==> reloading systemd unit files"
@@ -621,7 +682,7 @@ systemctl daemon-reload
 # Before the restarts so a failure here (set -e) aborts before any service is bounced.
 echo "==> enabling the log rotation and backup timers"
 systemctl enable --now propolis-logrotate.timer
-systemctl enable --now propolis-backup.timer
+[ "$ROLE" = collector ] || systemctl enable --now propolis-backup.timer
 
 echo "==> restarting sensors"
 for unit in sensor-catchall sensor-ssh sensor-telnet sensor-redis sensor-adb sensor-http sensor-ftp sensor-smtp sensor-tftp sensor-mqtt sensor-dns sensor-cred; do
@@ -645,7 +706,9 @@ fi
 # migrate, and refuses to start on a schema older than its binary. The owner role migrates here,
 # with propolis stopped so the old release never runs against the new schema: the same order a
 # restart gives a single-role node, whose daemon migrates as it starts.
-if /usr/local/sbin/propolis-migrate --configured; then
+if [ "$ROLE" = collector ]; then
+    echo "==> role collector: no daemon here, nothing to migrate or restart"
+elif /usr/local/sbin/propolis-migrate --configured; then
     echo "==> stopping propolis, migrating as the owner role, starting propolis"
     systemctl stop propolis.service
     if ! /usr/local/sbin/propolis-migrate; then
@@ -665,10 +728,18 @@ fi
 
 echo "==> done. checking status"
 sleep 2
-systemctl --no-pager status propolis.service | head -5
+if [ "$ROLE" = collector ]; then
+    systemctl --no-pager status shipper.service | head -5 || true
+else
+    systemctl --no-pager status propolis.service | head -5
+fi
 
 # Last, and report-only: the upgrade has finished by now, so a finding here is something to read
 # and act on, not a reason to call the upgrade failed. config-check.sh compares what is configured
 # with what is running; see docs/operations/service-lifecycle.md, "Configuration check".
 echo "==> configuration check (report only; it cannot fail the upgrade)"
+if [ "$ROLE" = collector ]; then
+    echo "    role collector: the check describes the daemon's host, skipped"
+    exit 0
+fi
 "$SCRIPT_DIR/config-check.sh" --report-only || echo "warning: config-check.sh itself failed to run; run it by hand: $SCRIPT_DIR/config-check.sh"

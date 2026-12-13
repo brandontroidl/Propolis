@@ -9,13 +9,20 @@
   proven and confirmed. A declared collector that never reported shows as `never reported`
   (`crates/console/src/routes/fleet.rs#collector_rows`,
   `crates/fleet/src/stats.rs#COLLECTOR_SILENT_AFTER_SECS`).
+- **`upgrade.sh` knows the host's role** - `install.sh` records it in `/etc/propolis/role` and the
+  upgrade reads it. A collector no longer gets the daemon's unit installed and started, a backup of
+  a database it lacks, a fleet inventory, a deploy stamp or a configuration check; it installs and
+  restarts the sensors and the shipper. A control plane no longer installs the shipper binary. A
+  box with no record is upgraded as a single host, except a shipper with no daemon, which stops
+  the run before the build (`deploy/upgrade.sh#ROLE_FILE`, `deploy/install.sh`,
+  `docs/operations/split-deployment.md`).
 - **`install.sh --role single|control-plane|collector`** - a split deployment no longer needs the
   gateway and shipper accounts, directories, env files, binaries and units created by hand. The
   default (`single`) performs the same actions as before; `control-plane` adds the gateway;
   `collector` installs the sensors and the shipper and leaves out the daemon, `propolis.env`, backup,
   migration, blocklist, backup-pull, fleet inventory and deploy stamp
   (`deploy/install.sh`, `deploy/provision.sh`, `deploy/env-files.sh`,
-  `docs/operations/split-deployment.md`). `upgrade.sh` is still single-host only.
+  `docs/operations/split-deployment.md`).
 - **`collector-silent` ops alert** - pages when no sensor of a collector has sent a `sensor_stats`
   line for ten minutes (Warning; Critical when every collector is silent), so a dead collector host,
   a lost route, a stopped shipper or a down gateway no longer just stops the ledger growing for that

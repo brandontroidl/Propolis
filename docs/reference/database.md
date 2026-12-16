@@ -105,12 +105,12 @@ repeats the index's predicate, so those statements state `metadata ? 'sample_sha
 NULL` because the planner estimates the latter at every row on a partial index of its own
 expression and keeps to the table.
 
-`event_listener_idx` serves the two console reads that ask a question of every sensor or listener
-without reading the ledger: the search form's sensor menu and the fleet pane's newest event per
-listener over 30 days. Each walks the index from one distinct key to the next (a loose index scan,
-a recursive statement) instead of grouping the events, so its cost is the number of listeners
-(`crates/console/src/routes/search.rs#FILTER_SENSORS_SQL`,
-`crates/console/src/routes/fleet.rs#listener_newest_sql`). A missing port is `''` in the index, not
+`event_listener_idx` serves the search form's sensor menu without reading the ledger. It walks the
+index from one distinct key to the next (a loose index scan, a recursive statement) instead of
+grouping the events, so its cost is the number of sensors
+(`crates/console/src/routes/search.rs#FILTER_SENSORS_SQL`). The fleet pane's newest event per
+listener used to walk it too, and now reads the hourly roll-up, which has the collector in its key
+and the index does not (`crates/console/src/routes/fleet.rs#listener_newest_sql`). A missing port is `''` in the index, not
 NULL, because the step from one key to the next is a row comparison and a comparison with NULL
 never holds. It costs one index entry per appended event (about 6 us) and 59 MB per 1,500,000
 events.
@@ -383,7 +383,7 @@ path does not write it.
 
 | table | grain | holds | kept |
 |---|---|---|---|
-| `event_hour_listener` | UTC hour, sensor, protocol, port (`''` when the sensor stamped none) | events, newest `observed_at` | 45 days |
+| `event_hour_listener` | UTC hour, sensor, protocol, port (`''` when the sensor stamped none), collector (`''` when the event has no `metadata.collector`) | events, newest `observed_at` | 45 days |
 | `event_rollup_cursor` | one row | the highest event id folded into the table | - |
 
 `event_hour(ts)` is the UTC hour of a timestamp, independent of the session time zone
@@ -741,13 +741,14 @@ the watch stream and compare timestamps.
 | `0019` | `shell_output.last_stored` and the partial index `event_output_sha256_idx` on `event` (built inside the migration transaction like `0013`, so writes to `event` wait for the build; no event carries a reply yet when it runs) |
 | `0020` | index `event_source_category_observed_idx (source_ip, category, observed_at DESC)`, which serves the submission runner's newest-event-per-category lookup; built inside the migration transaction like `0013`, so writes to `event` wait for the build |
 | `0021` | function `ip_score_order_key` and index `ip_score_order_idx` on `ip_score`, which serve the console's score ordering (top attacker, Attackers table) without scoring every address |
-| `0022` | index `event_listener_idx (sensor, protocol, port, observed_at)`, which serves the search form's sensor menu and the fleet pane's newest event per listener without reading the ledger; built inside the migration transaction like `0013`, so writes to `event` wait for the build |
+| `0022` | index `event_listener_idx (sensor, protocol, port, observed_at)`, which serves the search form's sensor menu without reading the ledger (the fleet pane's newest event per listener used to use it too, until `0029`); built inside the migration transaction like `0013`, so writes to `event` wait for the build |
 | `0023` | partial indexes `event_upload_observed_idx` (uploads, by time) and `event_sample_sha_idx` (events that name a captured sample, by digest and address), which serve the fleet capture panel, the Samples page and an address page's malware panel without reading the ledger; built inside the migration transaction like `0013` |
 | `0024` | index `attack_tag_source_idx (source_ip)`, which serves the address page's technique read |
 | `0025` | the [event roll-up](#event-rollups): function `event_hour`, tables `event_hour_listener` and `event_rollup_cursor`, backfilled from the ledger under a `SHARE` lock on `event` |
 | `0026` | index `event_signal_observed_idx (signal_type, observed_at)`, which serves the search page's signal-type menu and filter without reading the ledger; built inside the migration transaction like `0013` |
 | `0027` | `ip_score.established_last_seen`, `aggressive_earned_at` and `standard_earned_at` (nullable `TIMESTAMPTZ`); backfills `established_last_seen` from the ledger's TCP rows, clears `eligible` and `recommended_*` on rows with fewer than two established events, seeds the earned times for rows the feed lists today; partial index `event_dedup_tcp_idx (source_ip, signal_type, observed_at) WHERE protocol = 'tcp'` for the dedup read and the feed's signal list, built inside the migration transaction like `0013` |
 | `0028` | partial index `event_source_category_tcp_idx (source_ip, category, observed_at DESC) WHERE protocol = 'tcp'` for the vendor report's label lookup, built inside the migration transaction like `0013` |
+| `0029` | rebuilds `event_hour_listener` with the collector (`metadata.collector`, `''` for none) in its key, backfilled from the ledger under a `SHARE` lock on `event`; the fleet pane's per-collector "Last event" and "24h" read it (`crates/core-scoring/migrations/0029_event_rollup_collector.sql#collector`) |
 
 **review** (`crates/review/migrations/`):
 

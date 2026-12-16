@@ -549,6 +549,26 @@ async fn the_fleet_pane_reads_each_listeners_newest_event_without_grouping_the_l
         r#"{"local_port": 53}"#,
     )
     .await;
+    // The same listener on two collectors, each quiet for a different time: the roll-up keeps them
+    // apart, and the old per-listener answer is their newest.
+    put_event(
+        &pool,
+        "ftp",
+        "honeypot_connection",
+        "tcp",
+        "60 hours",
+        r#"{"local_port": 21, "collector": "dallas"}"#,
+    )
+    .await;
+    put_event(
+        &pool,
+        "ftp",
+        "honeypot_connection",
+        "tcp",
+        "100 hours",
+        r#"{"local_port": 21, "collector": "miami"}"#,
+    )
+    .await;
     // Outside the window on either side: older than 30 days, and inside the last 24 hours.
     put_event(
         &pool,
@@ -569,33 +589,73 @@ async fn the_fleet_pane_reads_each_listeners_newest_event_without_grouping_the_l
     )
     .await;
 
-    let p = plan(&pool, &console::routes::fleet::listener_newest_sql(), &[]).await;
-    assert_no_scan_of(&p, "event", "the fleet pane's 30-day read");
-    assert!(p.contains("event_listener_idx"), "{p}");
+    // Exact before the roll-up has folded anything (every event is read from the ledger past the
+    // cursor) and after it has (every event is read from the roll-up).
+    check_newest_matches_the_ledger(&pool).await;
+    console::rollup::refresh(&pool).await.unwrap();
+    check_newest_matches_the_ledger(&pool).await;
 
+    let hint = console::rollup::cursor(&pool).await.unwrap();
+    let p = plan(
+        &pool,
+        &console::routes::fleet::listener_newest_sql(hint),
+        &[],
+    )
+    .await;
+    // The hourly rows are read in full; the ledger is not. (`assert_no_scan_of` would also match
+    // the roll-up tables, whose names start with `event`.)
+    assert!(
+        !p.lines().any(|l| {
+            l.split("Seq Scan on event")
+                .nth(1)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        }),
+        "the fleet pane's 30-day read scans the ledger end to end:\n{p}"
+    );
+    assert!(p.contains("event_hour_listener"), "{p}");
+
+    // The collectors stay apart.
+    let mut by_collector: Vec<(String, chrono::DateTime<chrono::Utc>)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT collector, last_event_at FROM ({}) q WHERE sensor = 'ftp' ORDER BY collector",
+            console::routes::fleet::listener_newest_sql(hint)
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(by_collector.len(), 2, "{by_collector:?}");
+    by_collector.sort();
+    assert_eq!(by_collector[0].0, "dallas");
+    assert_eq!(by_collector[1].0, "miami");
+    assert!(by_collector[0].1 > by_collector[1].1, "{by_collector:?}");
+}
+
+async fn check_newest_matches_the_ledger(pool: &PgPool) {
     type Row = (
         String,
         String,
         Option<String>,
         chrono::DateTime<chrono::Utc>,
     );
+    let hint = console::rollup::cursor(pool).await.unwrap();
     let mut new: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT sensor, protocol, nullif(local_port, ''), last_event_at FROM ({}) q",
-        console::routes::fleet::listener_newest_sql()
+        "SELECT sensor, protocol, nullif(local_port, ''), max(last_event_at) \
+         FROM ({}) q GROUP BY 1, 2, 3",
+        console::routes::fleet::listener_newest_sql(hint)
     )))
-    .fetch_all(&pool)
+    .fetch_all(pool)
     .await
     .unwrap();
     let mut old: Vec<Row> = sqlx::query_as(OLD_LISTENER_NEWEST_SQL)
-        .fetch_all(&pool)
+        .fetch_all(pool)
         .await
         .unwrap();
     new.sort();
     old.sort();
     assert_eq!(
         old.len(),
-        7,
-        "the fixture has seven listeners in the window: {old:?}"
+        8,
+        "the fixture has eight listeners in the window: {old:?}"
     );
     assert_eq!(new, old);
 }

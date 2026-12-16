@@ -38,7 +38,9 @@ async fn seed(pool: &PgPool, n: i32) {
                 CASE WHEN g % 97 = 0 THEN now() + interval '2 hours' \
                      ELSE now() - ((g::bigint * 104729) % 3456000) * interval '1 second' END, \
                 CASE WHEN g % 5 = 0 THEN '{}'::jsonb \
-                     ELSE jsonb_build_object('local_port', 20 + g % 3) END, \
+                     WHEN g % 3 = 0 THEN jsonb_build_object('local_port', 20 + g % 3) \
+                     ELSE jsonb_build_object('local_port', 20 + g % 3, \
+                                             'collector', (ARRAY['dallas', 'miami'])[1 + g % 2]) END, \
                 sha256(convert_to(g::text, 'UTF8')) \
          FROM generate_series(1, $1) g",
     )
@@ -173,12 +175,14 @@ async fn the_folded_tables_equal_the_ledger_grouped_by_hour(pool: PgPool) {
     assert!(folded >= 4000, "{folded}");
 
     let (_, _, a, b): (i64, i64, i64, i64) = sqlx::query_as(
-        "WITH new AS (SELECT hour, sensor, protocol::text, local_port, events, last_event_at \
+        "WITH new AS (SELECT hour, sensor, protocol::text, local_port, collector, events, \
+                             last_event_at \
                       FROM event_hour_listener), \
               old AS (SELECT event_hour(observed_at), sensor, protocol::text, \
-                             COALESCE(metadata->>'local_port', ''), count(*), max(observed_at) \
+                             COALESCE(metadata->>'local_port', ''), \
+                             COALESCE(metadata->>'collector', ''), count(*), max(observed_at) \
                       FROM event WHERE observed_at >= now() - interval '45 days' \
-                      GROUP BY 1, 2, 3, 4) \
+                      GROUP BY 1, 2, 3, 4, 5) \
          SELECT (SELECT count(*) FROM new), (SELECT count(*) FROM old), \
                 (SELECT count(*) FROM (SELECT * FROM new EXCEPT SELECT * FROM old) x), \
                 (SELECT count(*) FROM (SELECT * FROM old EXCEPT SELECT * FROM new) y)",
@@ -199,6 +203,67 @@ async fn the_folded_tables_equal_the_ledger_grouped_by_hour(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(cursor, newest);
+}
+
+/// Migration 0029's backfill and the fold are two writers of the same table, so they must agree:
+/// running the migration's own SQL again over a folded ledger rebuilds exactly the rows the fold
+/// made, collectors included, and puts the cursor at the newest event.
+#[sqlx::test(migrations = false)]
+async fn the_collector_migration_rebuilds_what_the_fold_built(pool: PgPool) {
+    migrate(&pool).await;
+    seed(&pool, 4000).await;
+    rollup::refresh_with(&pool, 1000, 100).await.unwrap();
+    let snapshot = "SELECT hour, sensor, protocol::text, local_port, collector, events, last_event_at \
+                    FROM event_hour_listener";
+    let before: Vec<(
+        chrono::DateTime<chrono::Utc>,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{snapshot} ORDER BY 1, 2, 3, 4, 5"
+    )))
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        before.iter().any(|r| r.4 == "dallas") && before.iter().any(|r| r.4.is_empty()),
+        "the seed has stamped and unstamped events"
+    );
+    // The cursor is lowered so the rewrite is visible, then the migration's text is run as is.
+    sqlx::query("UPDATE event_rollup_cursor SET last_event_id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../core-scoring/migrations/0029_event_rollup_collector.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let after: Vec<(
+        chrono::DateTime<chrono::Utc>,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{snapshot} ORDER BY 1, 2, 3, 4, 5"
+    )))
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(before, after);
+    assert_eq!(
+        rollup::refresh(&pool).await.unwrap(),
+        0,
+        "the cursor is current"
+    );
 }
 
 /// Two refreshes at once fold each event once: the one that cannot take the lock does nothing.
@@ -278,8 +343,10 @@ async fn hours_past_retention_are_dropped_and_not_folded(pool: PgPool) {
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO event_hour_listener VALUES (now() - interval '60 days', 'old', 'tcp', '', 5, now()), \
-                                                (now() - interval '1 day', 'new', 'tcp', '', 5, now())",
+        "INSERT INTO event_hour_listener \
+             (hour, sensor, protocol, local_port, collector, events, last_event_at) \
+         VALUES (now() - interval '60 days', 'old', 'tcp', '', '', 5, now()), \
+                (now() - interval '1 day', 'new', 'tcp', '', '', 5, now())",
     )
     .execute(&pool)
     .await
@@ -664,8 +731,9 @@ async fn a_zone_that_was_off_the_hour_within_the_kept_days_is_declined(pool: PgP
 /// What the fleet pane's 24-hour read was before the roll-up.
 const OLD_LISTENER_RECENT_SQL: &str = "\
     SELECT sensor, protocol::text AS protocol, COALESCE(metadata->>'local_port', '') AS local_port, \
+           COALESCE(metadata->>'collector', '') AS collector, \
            count(*) AS events_24h, max(observed_at) AS last_event_at \
-    FROM event WHERE observed_at >= now() - interval '24 hours' GROUP BY 1, 2, 3";
+    FROM event WHERE observed_at >= now() - interval '24 hours' GROUP BY 1, 2, 3, 4";
 
 #[sqlx::test(migrations = false)]
 async fn the_fleet_panes_24_hour_read_equals_the_ledger_at_every_cursor(pool: PgPool) {
@@ -674,7 +742,14 @@ async fn the_fleet_panes_24_hour_read_equals_the_ledger_at_every_cursor(pool: Pg
     loop {
         let hint = rollup::cursor(&pool).await.unwrap();
         let mut tx = pool.begin().await.unwrap();
-        type Row = (String, String, String, i64, chrono::DateTime<chrono::Utc>);
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            i64,
+            chrono::DateTime<chrono::Utc>,
+        );
         let mut new: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(
             console::routes::fleet::listener_recent_sql(hint),
         ))
@@ -689,6 +764,14 @@ async fn the_fleet_panes_24_hour_read_equals_the_ledger_at_every_cursor(pool: Pg
         new.sort();
         old.sort();
         assert!(old.len() >= 8, "{old:?}");
+        assert!(
+            old.iter().any(|r| r.3 == "dallas") && old.iter().any(|r| r.3 == "miami"),
+            "the seed names two collectors: {old:?}"
+        );
+        assert!(
+            old.iter().any(|r| r.3.is_empty()),
+            "and leaves some unstamped"
+        );
         assert_eq!(new, old);
         if rollup::refresh_with(&pool, 900, 1).await.unwrap() == 0 {
             break;

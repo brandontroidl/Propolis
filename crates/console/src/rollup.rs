@@ -3,8 +3,9 @@
 //! event in it.
 //!
 //! **What is stored.** Per UTC hour, the events and the newest `observed_at` of each listener
-//! (sensor, protocol, port). It is derived, never authoritative: the ledger is, and nothing here
-//! touches it.
+//! (sensor, protocol, port) and collector (core-scoring migration 0029; `''` for events with no
+//! `metadata.collector`: the control plane's own sensors and everything ingested before intake
+//! stamped one). It is derived, never authoritative: the ledger is, and nothing here touches it.
 //!
 //! **How it is kept.** [`refresh`] folds the events past `event_rollup_cursor.last_event_id` into
 //! the table and advances the cursor in one transaction, so a crash between the two cannot count an
@@ -208,13 +209,14 @@ async fn fold_batch(db: &PgPool, batch: i64) -> Result<Option<u64>, sqlx::Error>
     // Events older than the table keeps are not folded: no reader asks about them, and the delete
     // below would only remove them again.
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO event_hour_listener (hour, sensor, protocol, local_port, events, last_event_at) \
+        "INSERT INTO event_hour_listener \
+             (hour, sensor, protocol, local_port, collector, events, last_event_at) \
          SELECT event_hour(observed_at), sensor, protocol, COALESCE(metadata->>'local_port', ''), \
-                count(*), max(observed_at) \
+                COALESCE(metadata->>'collector', ''), count(*), max(observed_at) \
          FROM event \
          WHERE id > $1 AND id <= $2 AND observed_at >= now() - interval '{KEEP}' \
-         GROUP BY 1, 2, 3, 4 \
-         ON CONFLICT (hour, sensor, protocol, local_port) DO UPDATE SET \
+         GROUP BY 1, 2, 3, 4, 5 \
+         ON CONFLICT (hour, sensor, protocol, local_port, collector) DO UPDATE SET \
              events = event_hour_listener.events + EXCLUDED.events, \
              last_event_at = GREATEST(event_hour_listener.last_event_at, EXCLUDED.last_event_at)"
     )))
@@ -236,10 +238,10 @@ async fn fold_batch(db: &PgPool, batch: i64) -> Result<Option<u64>, sqlx::Error>
 }
 
 /// A statement body for the events at or after `start` (a SQL timestamptz expression), by
-/// listener and hour: `WITH ..., parts AS (...)`, to be followed by the caller's own `SELECT` over
-/// `parts(hour, sensor, protocol, local_port, events, last_event_at)`. Exact whether or not
-/// [`refresh`] has run (the module doc comment). `local_port` is `''` when the sensor did not
-/// stamp one. `cursor_hint` is [`Health::refresh_for_page`]'s return, or `0` for none; it must not
+/// listener, collector and hour: `WITH ..., parts AS (...)`, to be followed by the caller's own
+/// `SELECT` over `parts(hour, sensor, protocol, local_port, collector, events, last_event_at)`.
+/// Exact whether or not [`refresh`] has run (the module doc comment). `local_port` is `''` when
+/// the sensor did not stamp one, and `collector` is `''` when the event carries none. `cursor_hint` is [`Health::refresh_for_page`]'s return, or `0` for none; it must not
 /// exceed the stored cursor, and it only informs the planner. Run the statement with
 /// `.persistent(false)`, since its text changes with the hint.
 pub fn listener_window_sql(start: &str, cursor_hint: i64) -> String {
@@ -251,21 +253,23 @@ pub fn listener_window_sql(start: &str, cursor_hint: i64) -> String {
                              THEN interval '0' ELSE interval '1 hour' END AS h1), \
          c AS (SELECT last_event_id AS id FROM event_rollup_cursor), \
          parts AS ( \
-             SELECT hour, sensor, protocol, local_port, events, last_event_at \
+             SELECT hour, sensor, protocol, local_port, collector, events, last_event_at \
              FROM event_hour_listener WHERE hour >= (SELECT h1 FROM b) \
              UNION ALL \
              SELECT event_hour(observed_at), sensor, protocol, \
-                    COALESCE(metadata->>'local_port', ''), count(*), max(observed_at) \
+                    COALESCE(metadata->>'local_port', ''), COALESCE(metadata->>'collector', ''), \
+                    count(*), max(observed_at) \
              FROM event \
              WHERE observed_at >= (SELECT s FROM b) AND observed_at < (SELECT h1 FROM b) \
-             GROUP BY 1, 2, 3, 4 \
+             GROUP BY 1, 2, 3, 4, 5 \
              UNION ALL \
              SELECT event_hour(observed_at), sensor, protocol, \
-                    COALESCE(metadata->>'local_port', ''), count(*), max(observed_at) \
+                    COALESCE(metadata->>'local_port', ''), COALESCE(metadata->>'collector', ''), \
+                    count(*), max(observed_at) \
              FROM event \
              WHERE id > (SELECT id FROM c) AND id > {cursor_hint} \
                AND observed_at >= (SELECT h1 FROM b) \
-             GROUP BY 1, 2, 3, 4 \
+             GROUP BY 1, 2, 3, 4, 5 \
          )"
     )
 }

@@ -720,10 +720,13 @@ Each of these is a defect or an unbuilt part of the split, not a setup mistake.
   spool confirms only that collector's listener, so a working site cannot turn another site's row
   green (`crates/fleet/src/store.rs#confirm_sensor`, `crates/intake/src/runner.rs#run_batch`). A
   probe line from a sensor on the control plane itself still confirms every collector's row for
-  that sensor. The pane's **Last event** and **24h** columns still match by sensor name, so two
-  collectors running the same sensor share those numbers: the hourly roll-ups they are summed from
-  have no collector column, and adding one is a migration of the ledger's roll-up tables
-  (`crates/console/src/routes/fleet.rs#attribute`).
+  that sensor. The pane's **Last event** and **24h** columns are per collector: the hourly
+  roll-ups they are summed from carry the collector, so two collectors running the same sensor each
+  show their own numbers (`crates/core-scoring/migrations/0029_event_rollup_collector.sql#collector`,
+  `crates/console/src/routes/fleet.rs#attribute`). An event with no stamp goes to the one collector
+  that declares its listener. When several do, it is shown on a `collector not recorded` row of its
+  own and counted on none of them, so a control plane that runs sensors beside collectors declaring
+  the same listener sees its own events on that row, not on its inventory row.
 - The origin policy separates the sensors of a collector from each other, `sensor_stats` lines
   included, only once the collector runs a shipper from this release (see
   [Upgrading](#upgrading)), and never the collector from the control plane. The shipper runs on the collector and the batch it sends carries no record

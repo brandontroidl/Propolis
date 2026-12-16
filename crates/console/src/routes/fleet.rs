@@ -303,12 +303,13 @@ fn sev_class(level: Level) -> &'static str {
 const ACTIVITY_LOOKBACK: &str = "30 days";
 const ACTIVITY_LOOKBACK_LABEL: &str = "none in 30d";
 
-/// One listener as the ledger names it: the sensor's OWN reported name (`event.sensor`, which is
-/// what the inventory is keyed on too - see `fleet::inventory`'s note on why the
-/// `PROPOLIS_SENSOR_LOGS` label is the wrong key), the transport (`event.protocol`), and the port
-/// the framework stamped as `metadata.local_port`. `None` for an event written before sensors
-/// recorded their port.
-type ActivityKey = (String, String, Option<u16>);
+/// One listener as the ledger names it: the collector that saw it (`metadata.collector`, `''` for
+/// an event with none: a sensor on the control plane, or an event ingested before intake stamped
+/// one), the sensor's OWN reported name (`event.sensor`, which is what the inventory is keyed on
+/// too - see `fleet::inventory`'s note on why the `PROPOLIS_SENSOR_LOGS` label is the wrong key),
+/// the transport (`event.protocol`), and the port the framework stamped as `metadata.local_port`.
+/// `None` for an event written before sensors recorded their port.
+type ActivityKey = (String, String, String, Option<u16>);
 
 /// Ledger activity for one [`ActivityKey`] within the lookback.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -324,50 +325,49 @@ impl Activity {
     }
 }
 
-/// The rest of the lookback, per listener: the newest event only, for listeners quiet today. It
-/// used to be `GROUP BY` over every event from 30 days ago to 24 hours ago, which on a ledger
-/// that old is most of the ledger (552 ms on 1,500,000 events, per 30 s poll per open tab). It now
-/// steps through `event_listener_idx` (core-scoring migration 0022), one key per listener
-/// (`sensor`, `protocol`, the stamped port with `''` for none), and takes each listener's newest
-/// event in the window with one backward probe, so the cost is the number of listeners, not the
-/// number of events (3.4 ms on the same ledger). A listener with nothing in the window yields no
-/// row, as a `GROUP BY` would not have made one.
-pub fn listener_newest_sql() -> String {
+/// The rest of the lookback, per listener and collector: the newest event only, for listeners quiet
+/// today. It used to be `GROUP BY` over every event from 30 days ago to 24 hours ago, which on a
+/// ledger that old is most of the ledger (552 ms on 1,500,000 events, per 30 s poll per open tab);
+/// then a walk of `event_listener_idx` (core-scoring migration 0022), which has no collector in
+/// its key. It now reads the hourly roll-up, which keeps 45 days (more than the lookback) and holds
+/// the newest `observed_at` of every hour of every listener and collector, so the cost is the
+/// number of hours kept. Events past the roll-up's cursor are read from the ledger, as in
+/// [`crate::rollup::listener_window_sql`], so the answer is exact whether or not the roll-up is
+/// current. A roll-up row whose newest event is inside the last 24 hours is left out: its listener
+/// has activity in [`listener_recent_sql`], which is newer. A listener with nothing in the window
+/// yields no row. `cursor_hint` is [`crate::rollup::Health::refresh_for_page`]'s return; run the
+/// statement with `.persistent(false)`.
+pub fn listener_newest_sql(cursor_hint: i64) -> String {
     format!(
-        "WITH RECURSIVE keys AS ( \
-             (SELECT sensor, protocol, COALESCE(metadata->>'local_port', '') AS port \
-                FROM event \
-               ORDER BY sensor, protocol, COALESCE(metadata->>'local_port', '') LIMIT 1) \
+        "WITH c AS (SELECT last_event_id AS id FROM event_rollup_cursor), \
+         older AS ( \
+             SELECT sensor, protocol, local_port, collector, last_event_at \
+             FROM event_hour_listener \
+             WHERE last_event_at >= now() - interval '{ACTIVITY_LOOKBACK}' \
+               AND last_event_at < now() - interval '24 hours' \
              UNION ALL \
-             SELECT n.sensor, n.protocol, n.port FROM keys k CROSS JOIN LATERAL ( \
-                 SELECT e.sensor, e.protocol, COALESCE(e.metadata->>'local_port', '') AS port \
-                   FROM event e \
-                  WHERE (e.sensor, e.protocol, COALESCE(e.metadata->>'local_port', '')) \
-                        > (k.sensor, k.protocol, k.port) \
-                  ORDER BY e.sensor, e.protocol, COALESCE(e.metadata->>'local_port', '') \
-                  LIMIT 1) n \
-         ) \
-         SELECT k.sensor, k.protocol::text AS protocol, k.port AS local_port, \
-                0::bigint AS events_24h, l.last_event_at \
-         FROM keys k CROSS JOIN LATERAL ( \
-             SELECT max(e.observed_at) AS last_event_at FROM event e \
-              WHERE e.sensor = k.sensor AND e.protocol = k.protocol \
-                AND COALESCE(e.metadata->>'local_port', '') = k.port \
-                AND e.observed_at >= now() - interval '{ACTIVITY_LOOKBACK}' \
-                AND e.observed_at < now() - interval '24 hours') l \
-         WHERE l.last_event_at IS NOT NULL"
+             SELECT sensor, protocol, COALESCE(metadata->>'local_port', ''), \
+                    COALESCE(metadata->>'collector', ''), max(observed_at) \
+             FROM event \
+             WHERE id > (SELECT id FROM c) AND id > {cursor_hint} \
+               AND observed_at >= now() - interval '{ACTIVITY_LOOKBACK}' \
+               AND observed_at < now() - interval '24 hours' \
+             GROUP BY 1, 2, 3, 4) \
+         SELECT sensor, protocol::text AS protocol, local_port, collector, \
+                0::bigint AS events_24h, max(last_event_at) AS last_event_at \
+         FROM older GROUP BY 1, 2, 3, 4"
     )
 }
 
-/// The last 24 hours per listener: the count and the newest event. Summed from the hourly roll-ups
+/// The last 24 hours per listener and collector: the count and the newest event. Summed from the hourly roll-ups
 /// (`crate::rollup::listener_window_sql`), exact whether or not they are current, where it used to
 /// group every event of the window (314 ms on 1,500,000 events, per 30 s poll per open tab).
 pub fn listener_recent_sql(cursor_hint: i64) -> String {
     format!(
         "{window} \
-         SELECT sensor, protocol::text AS protocol, local_port, \
+         SELECT sensor, protocol::text AS protocol, local_port, collector, \
                 sum(events)::bigint AS events_24h, max(last_event_at) AS last_event_at \
-         FROM parts GROUP BY 1, 2, 3",
+         FROM parts GROUP BY 1, 2, 3, 4",
         window = crate::rollup::listener_window_sql("now() - interval '24 hours'", cursor_hint),
     )
 }
@@ -389,8 +389,9 @@ async fn listener_activity(
         .persistent(false)
         .fetch_all(db)
         .await?;
-    // Audited: interpolates only the `ACTIVITY_LOOKBACK` constant, never user input.
-    let earlier = sqlx::query(sqlx::AssertSqlSafe(listener_newest_sql()))
+    // Audited: built from constants and one integer, never user input.
+    let earlier = sqlx::query(sqlx::AssertSqlSafe(listener_newest_sql(cursor_hint)))
+        .persistent(false)
         .fetch_all(db)
         .await?;
 
@@ -402,7 +403,12 @@ async fn listener_activity(
         let port = row
             .try_get::<Option<String>, _>("local_port")?
             .and_then(|p| p.parse::<u16>().ok());
-        let key = (row.try_get("sensor")?, row.try_get("protocol")?, port);
+        let key = (
+            row.try_get("collector")?,
+            row.try_get("sensor")?,
+            row.try_get("protocol")?,
+            port,
+        );
         out.entry(key).or_default().merge(Activity {
             last_event_at: row.try_get("last_event_at")?,
             events_24h: row.try_get("events_24h")?,
@@ -414,46 +420,94 @@ async fn listener_activity(
 /// The ledger's activity, attributed to listener rows.
 #[derive(Debug, Default, PartialEq)]
 struct Attributed {
-    /// Keyed by `(sensor, protocol, port)`, declared or not.
-    by_listener: HashMap<(String, String, u16), Activity>,
+    /// Keyed by `(collector, sensor, protocol, port)`, declared or not. The collector is `''` for
+    /// events with no stamp on a listener the inventory does not declare at all.
+    by_listener: HashMap<(String, String, String, u16), Activity>,
     /// Events with no recorded port from a sensor that does not have exactly one declared
     /// listener, so they cannot be given to one. One entry per sensor.
     unrecorded: HashMap<String, Activity>,
+    /// Events with no collector stamp on a `(sensor, protocol, port)` that several collectors
+    /// declare, so they cannot be given to one of them.
+    unstamped: HashMap<(String, String, u16), Activity>,
 }
 
-/// Attribute each key's activity to a listener. An event with no recorded port goes to its
-/// sensor's listener when the inventory declares exactly one (every pre-upgrade event of a
-/// single-port sensor came in on that port, whatever transport it names); otherwise it is kept
-/// apart, per sensor, rather than guessed onto one of several ports. Two collectors declaring the
-/// same `(protocol, port)` for a sensor are one listener here, since the ledger does not record
-/// which collector an event came from.
+/// Attribute each key's activity to a listener row, which is `(collector, sensor, protocol, port)`.
+///
+/// An event with no recorded port goes to its sensor's listener when the inventory declares
+/// exactly one for that collector (for an unstamped event, across the whole inventory): every
+/// pre-upgrade event of a single-port sensor came in on that port, whatever transport it names.
+/// Otherwise it is kept apart, per sensor, rather than guessed onto one of several ports.
+///
+/// An event with no collector stamp (a sensor on the control plane, or an event ingested before
+/// intake stamped one) goes to the one collector that declares its listener. When several do, the
+/// ledger cannot say which, and giving it to all of them would put one site's events on another
+/// site's row, so it is kept apart on a row of its own; when none does, it is an undeclared
+/// listener. A control plane that runs sensors of its own beside collectors declaring the same
+/// listener therefore sees its own events on that separate row, not on its inventory row.
 fn attribute(
     activity: HashMap<ActivityKey, Activity>,
     inventory: &[fleet::Listener],
 ) -> Attributed {
     let mut declared: HashMap<&str, HashSet<(&'static str, u16)>> = HashMap::new();
+    let mut declared_by: HashMap<(&str, &str), HashSet<(&'static str, u16)>> = HashMap::new();
+    let mut declarers: HashMap<(&str, &str, u16), HashSet<&str>> = HashMap::new();
     for l in inventory {
+        let listener = (l.protocol.as_str(), l.port);
         declared
             .entry(l.sensor.as_str())
             .or_default()
-            .insert((l.protocol.as_str(), l.port));
+            .insert(listener);
+        declared_by
+            .entry((l.collector_id.as_str(), l.sensor.as_str()))
+            .or_default()
+            .insert(listener);
+        declarers
+            .entry((l.sensor.as_str(), l.protocol.as_str(), l.port))
+            .or_default()
+            .insert(l.collector_id.as_str());
     }
     let mut out = Attributed::default();
-    for ((sensor, protocol, port), seen) in activity {
-        let key = match port {
-            Some(port) => (sensor, protocol, port),
-            None => match declared.get(sensor.as_str()) {
-                Some(only) if only.len() == 1 => {
-                    let &(protocol, port) = only.iter().next().expect("one element");
-                    (sensor, protocol.to_string(), port)
+    for ((collector, sensor, protocol, port), seen) in activity {
+        let (protocol, port) = match port {
+            Some(port) => (protocol, port),
+            None => {
+                let candidates = if collector.is_empty() {
+                    declared.get(sensor.as_str())
+                } else {
+                    declared_by.get(&(collector.as_str(), sensor.as_str()))
+                };
+                match candidates {
+                    Some(only) if only.len() == 1 => {
+                        let &(protocol, port) = only.iter().next().expect("one element");
+                        (protocol.to_string(), port)
+                    }
+                    _ => {
+                        out.unrecorded.entry(sensor).or_default().merge(seen);
+                        continue;
+                    }
                 }
-                _ => {
-                    out.unrecorded.entry(sensor).or_default().merge(seen);
+            }
+        };
+        let mut collector = collector;
+        if collector.is_empty() {
+            match declarers.get(&(sensor.as_str(), protocol.as_str(), port)) {
+                Some(who) if who.len() == 1 => {
+                    collector = (*who.iter().next().expect("one element")).to_string();
+                }
+                Some(who) if who.len() > 1 => {
+                    out.unstamped
+                        .entry((sensor, protocol, port))
+                        .or_default()
+                        .merge(seen);
                     continue;
                 }
-            },
-        };
-        out.by_listener.entry(key).or_default().merge(seen);
+                _ => {}
+            }
+        }
+        out.by_listener
+            .entry((collector, sensor, protocol, port))
+            .or_default()
+            .merge(seen);
     }
     out
 }
@@ -974,6 +1028,7 @@ async fn build_view(state: &AppState, mut degraded: Degraded) -> FleetView {
         let reach_detail = (!detail_parts.is_empty()).then(|| detail_parts.join("; "));
 
         let seen = activity.by_listener.get(&(
+            listener.collector_id.clone(),
             listener.sensor.clone(),
             listener.protocol.as_str().to_string(),
             listener.port,
@@ -1079,31 +1134,73 @@ async fn build_view(state: &AppState, mut degraded: Degraded) -> FleetView {
         });
     }
 
+    // Events with no collector stamp on a listener several collectors declare: kept off every
+    // collector's row, since the ledger cannot say which site they came from. Neutral like the
+    // rows above, and gone once that history is older than the lookback.
+    let mut unstamped: Vec<_> = activity.unstamped.iter().collect();
+    unstamped.sort_by_key(|(key, _)| (*key).clone());
+    for ((sensor, protocol, port), seen) in unstamped {
+        unrecorded_rows.push(ListenerRow {
+            collector: "unknown".into(),
+            sensor: sensor.clone(),
+            sensor_label: format_sensor_label(sensor),
+            protocol: protocol.clone(),
+            port: port.to_string(),
+            vantage: String::new(),
+            reach: "collector not recorded".into(),
+            reach_level: Level::Ok.class(),
+            reach_dot: dot_class(Level::Ok),
+            reach_detail: Some(
+                "events with no collector stamp (this host's own sensors, or ingested before \
+                 collectors were stamped) on a listener that several collectors declare, so they \
+                 cannot be attributed to one of them"
+                    .into(),
+            ),
+            probe_ago: "--".into(),
+            confirmed_ago: None,
+            last_event_ago: last_event_text(seen.last_event_at),
+            last_event_dot: dot_class(Level::Ok),
+            behind: None,
+            events_24h: seen.events_24h,
+            state_level: Level::Ok.class(),
+            declared: true,
+        });
+    }
+
     // A listener the ledger has seen but the inventory does not name: a port a declared sensor
     // was never declared on, or a sensor the inventory does not know at all (whose pre-upgrade
     // events have no port to show). The events are real, so the pane must show them, and it must
     // say plainly that the control plane was never told this listener exists rather than quietly
     // folding it in as if it had been.
-    let declared_keys: HashSet<(&str, &str, u16)> = state
+    let declared_keys: HashSet<(&str, &str, &str, u16)> = state
         .fleet_listeners
         .iter()
-        .map(|l| (l.sensor.as_str(), l.protocol.as_str(), l.port))
+        .map(|l| {
+            (
+                l.collector_id.as_str(),
+                l.sensor.as_str(),
+                l.protocol.as_str(),
+                l.port,
+            )
+        })
         .collect();
     let mut undeclared: Vec<_> = activity
         .by_listener
         .iter()
-        .filter(|((s, p, port), _)| !declared_keys.contains(&(s.as_str(), p.as_str(), *port)))
-        .map(|((s, p, port), seen)| (s.as_str(), Some((p.as_str(), *port)), seen))
+        .filter(|((c, s, p, port), _)| {
+            !declared_keys.contains(&(c.as_str(), s.as_str(), p.as_str(), *port))
+        })
+        .map(|((c, s, p, port), seen)| (c.as_str(), s.as_str(), Some((p.as_str(), *port)), seen))
         .chain(
             activity
                 .unrecorded
                 .iter()
                 .filter(|(sensor, _)| !declared_sensors.contains(sensor.as_str()))
-                .map(|(sensor, seen)| (sensor.as_str(), None, seen)),
+                .map(|(sensor, seen)| ("", sensor.as_str(), None, seen)),
         )
         .collect();
-    undeclared.sort_by_key(|&(sensor, listener, _)| (sensor, listener));
-    for (sensor, listener, seen) in undeclared {
+    undeclared.sort_by_key(|&(collector, sensor, listener, _)| (sensor, listener, collector));
+    for (collector, sensor, listener, seen) in undeclared {
         let event_level = event_age_level(seen.last_event_at, now);
         unknown += 1;
         levels.push(Level::Unknown);
@@ -1112,7 +1209,11 @@ async fn build_view(state: &AppState, mut degraded: Degraded) -> FleetView {
         reach_levels.push(Level::Unknown);
         event_levels.push(event_level);
         listeners.push(ListenerRow {
-            collector: "unknown".into(),
+            collector: if collector.is_empty() {
+                "unknown".into()
+            } else {
+                collector.to_string()
+            },
             sensor: sensor.to_string(),
             sensor_label: format_sensor_label(sensor),
             protocol: listener.map_or("--", |(p, _)| p).to_string(),
@@ -1332,12 +1433,22 @@ mod tests {
     }
 
     fn key(sensor: &str, protocol: &str, port: Option<u16>) -> ActivityKey {
-        (sensor.into(), protocol.into(), port)
+        stamped("", sensor, protocol, port)
     }
 
-    /// Unstamped history goes to the one listener a sensor declares, whatever transport it names:
-    /// a pre-upgrade single-port sensor received every event there. Two collectors declaring the
-    /// same listener are still one listener to the ledger, which records no collector.
+    fn stamped(collector: &str, sensor: &str, protocol: &str, port: Option<u16>) -> ActivityKey {
+        (collector.into(), sensor.into(), protocol.into(), port)
+    }
+
+    fn row(
+        collector: &str,
+        sensor: &str,
+        protocol: &str,
+        port: u16,
+    ) -> (String, String, String, u16) {
+        (collector.into(), sensor.into(), protocol.into(), port)
+    }
+
     #[test]
     fn a_silent_collector_alarms_and_one_that_never_reported_is_unknown_not_left_out() {
         let now = Utc::now();
@@ -1394,23 +1505,93 @@ mod tests {
         );
     }
 
+    /// Unstamped history goes to the one listener a sensor declares, whatever transport it names:
+    /// a pre-upgrade single-port sensor received every event there. With one collector declaring
+    /// it, that collector's row takes them.
     #[test]
     fn unstamped_events_join_the_only_declared_listener() {
-        let inventory = inv(&[
-            ("a", "ssh", fleet::Proto::Tcp, 22),
-            ("b", "ssh", fleet::Proto::Tcp, 22),
-        ]);
+        let inventory = inv(&[("a", "ssh", fleet::Proto::Tcp, 22)]);
         let activity = HashMap::from([
             (key("ssh", "tcp", Some(22)), seen(1)),
             (key("ssh", "tcp", None), seen(2)),
             (key("ssh", "udp", None), seen(4)),
         ]);
         let got = attribute(activity, &inventory);
+        assert_eq!(got.by_listener[&row("a", "ssh", "tcp", 22)].events_24h, 7);
+        assert_eq!(got.by_listener.len(), 1);
+        assert!(got.unrecorded.is_empty() && got.unstamped.is_empty());
+    }
+
+    /// The defect this pins: two collectors running the same sensor used to share one number, so a
+    /// busy site's events sat on a dead site's row. Each collector's row now takes only what its
+    /// own stamp names.
+    #[test]
+    fn two_collectors_running_the_same_listener_keep_their_own_activity() {
+        let inventory = inv(&[
+            ("dallas", "ssh", fleet::Proto::Tcp, 22),
+            ("miami", "ssh", fleet::Proto::Tcp, 22),
+        ]);
+        let activity = HashMap::from([(stamped("dallas", "ssh", "tcp", Some(22)), seen(5))]);
+        let got = attribute(activity, &inventory);
         assert_eq!(
-            got.by_listener[&("ssh".into(), "tcp".into(), 22)].events_24h,
-            7
+            got.by_listener[&row("dallas", "ssh", "tcp", 22)].events_24h,
+            5
+        );
+        assert!(
+            !got.by_listener
+                .contains_key(&row("miami", "ssh", "tcp", 22)),
+            "miami has no events and must not borrow dallas's"
+        );
+    }
+
+    /// Without a stamp the ledger cannot say which of several declaring collectors an event came
+    /// from, so it is kept on a row of its own rather than given to all of them.
+    #[test]
+    fn unstamped_events_on_a_listener_several_collectors_declare_stay_apart() {
+        let inventory = inv(&[
+            ("dallas", "ssh", fleet::Proto::Tcp, 22),
+            ("miami", "ssh", fleet::Proto::Tcp, 22),
+        ]);
+        let activity = HashMap::from([
+            (stamped("dallas", "ssh", "tcp", Some(22)), seen(5)),
+            (key("ssh", "tcp", Some(22)), seen(3)),
+            (key("ssh", "tcp", None), seen(2)),
+        ]);
+        let got = attribute(activity, &inventory);
+        assert_eq!(
+            got.by_listener[&row("dallas", "ssh", "tcp", 22)].events_24h,
+            5
+        );
+        assert_eq!(
+            got.unstamped[&("ssh".into(), "tcp".into(), 22)].events_24h,
+            5
         );
         assert!(got.unrecorded.is_empty());
+    }
+
+    /// A stamped event for a listener its collector does not declare is an undeclared listener
+    /// named for that collector, and an unstamped one nobody declares keeps no collector.
+    #[test]
+    fn undeclared_listeners_keep_the_collector_the_ledger_names() {
+        let inventory = inv(&[("dallas", "ssh", fleet::Proto::Tcp, 22)]);
+        let activity = HashMap::from([
+            (stamped("miami", "ssh", "tcp", Some(22)), seen(1)),
+            (stamped("dallas", "ssh", "tcp", Some(2222)), seen(2)),
+            (key("redis", "tcp", Some(6379)), seen(4)),
+        ]);
+        let got = attribute(activity, &inventory);
+        assert_eq!(
+            got.by_listener[&row("miami", "ssh", "tcp", 22)].events_24h,
+            1
+        );
+        assert_eq!(
+            got.by_listener[&row("dallas", "ssh", "tcp", 2222)].events_24h,
+            2
+        );
+        assert_eq!(
+            got.by_listener[&row("", "redis", "tcp", 6379)].events_24h,
+            4
+        );
     }
 
     /// With several declared listeners there is no right port to guess, and with none there is no
@@ -1431,10 +1612,7 @@ mod tests {
         assert_eq!(got.unrecorded["smtp"].events_24h, 5);
         assert_eq!(got.unrecorded["redis"].events_24h, 4);
         assert_eq!(got.by_listener.len(), 1);
-        assert!(
-            !got.by_listener
-                .contains_key(&("smtp".into(), "tcp".into(), 587))
-        );
+        assert!(!got.by_listener.contains_key(&row("a", "smtp", "tcp", 587)));
     }
 
     /// The badge follows the sensor names a log's events carried, and only a log judged behind

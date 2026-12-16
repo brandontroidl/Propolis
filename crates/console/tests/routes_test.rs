@@ -6715,6 +6715,74 @@ async fn fleet_rows_count_the_last_day_and_look_back_thirty_days(pool: PgPool) {
     assert!(ftp.contains("2h ago"), "{ftp}");
 }
 
+/// A listener two collectors both declare. Dallas's sensor is busy and Miami's has been dead for
+/// two days; before the roll-ups carried the collector they shared one number, so Miami's row
+/// showed Dallas's events. Each row now reads only what its own collector stamped, and events with
+/// no stamp (a control-plane sensor, or history from before stamping) land on a row of their own.
+#[sqlx::test(migrations = false)]
+async fn fleet_gives_each_collector_its_own_activity_for_the_same_listener(pool: PgPool) {
+    migrate(&pool).await;
+    let from = |collector: Option<&str>, ago: chrono::Duration, n: u8| {
+        let metadata = match collector {
+            Some(c) => serde_json::json!({ "local_port": 22, "collector": c }),
+            None => serde_json::json!({ "local_port": 22 }),
+        };
+        EventInput::from_signal(
+            format!("203.0.113.{n}").parse().unwrap(),
+            None,
+            "ssh".into(),
+            SignalType::HoneypotConnection,
+            Protocol::Tcp,
+            false,
+            chrono::Utc::now() - ago - chrono::Duration::seconds(i64::from(n)),
+            metadata,
+            None,
+        )
+    };
+    let hour = chrono::Duration::hours(1);
+    for n in 1..=3 {
+        append_event(&pool, from(Some("dallas"), hour, n))
+            .await
+            .unwrap();
+    }
+    for n in 4..=5 {
+        append_event(&pool, from(None, hour, n)).await.unwrap();
+    }
+    append_event(&pool, from(Some("miami"), chrono::Duration::hours(50), 6))
+        .await
+        .unwrap();
+    let on = |collector: &str| fleet::Listener {
+        collector_id: collector.into(),
+        sensor: "ssh".into(),
+        protocol: fleet::Proto::Tcp,
+        port: 22,
+    };
+    let body = fleet_body(test_state_full(
+        pool,
+        None,
+        vec![on("dallas"), on("miami")],
+        None,
+    ))
+    .await;
+    let table = listener_table(&body);
+
+    let dallas = listener_row(table, "dallas");
+    assert_eq!(count_24h(dallas), 3, "{dallas}");
+    assert!(dallas.contains("1h ago"), "{dallas}");
+    let miami = listener_row(table, "miami");
+    assert_eq!(
+        count_24h(miami),
+        0,
+        "miami must not borrow dallas's events: {miami}"
+    );
+    assert!(
+        miami.contains("2d ago"),
+        "its own newest event, not dallas's: {miami}"
+    );
+    let unstamped = listener_row(table, "collector not recorded");
+    assert_eq!(count_24h(unstamped), 2, "{unstamped}");
+}
+
 /// History written before sensors stamped their port. A sensor with one declared listener can only
 /// have received it there, so it counts on that row; a sensor with several cannot be split, so its
 /// unstamped events get one `port not recorded` row of their own, which is not a listener and must

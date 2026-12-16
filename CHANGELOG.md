@@ -9,6 +9,15 @@
   proven and confirmed. A declared collector that never reported shows as `never reported`
   (`crates/console/src/routes/fleet.rs#collector_rows`,
   `crates/fleet/src/stats.rs#COLLECTOR_SILENT_AFTER_SECS`).
+- **Fleet pane "Last event" and "24h" are per collector** - the hourly roll-up now carries the
+  collector, so two collectors running the same sensor no longer share one number (a quiet site
+  used to show a busy one's events). Events with no collector stamp go to the one collector that
+  declares their listener, and otherwise to a `collector not recorded` row of their own. Core-scoring
+  migration `0029` rebuilds `event_hour_listener` from the ledger under a `SHARE` lock on `event`
+  (about 2 s at 1,500,000 events); it is derived data and changes no ledger row. The newest-event
+  read no longer walks `event_listener_idx`: it reads the roll-up, which keeps 45 days
+  (`crates/core-scoring/migrations/0029_event_rollup_collector.sql`,
+  `crates/console/src/rollup.rs`, `crates/console/src/routes/fleet.rs#listener_newest_sql`).
 - **`upgrade.sh` knows the host's role** - `install.sh` records it in `/etc/propolis/role` and the
   upgrade reads it. A collector no longer gets the daemon's unit installed and started, a backup of
   a database it lacks, a fleet inventory, a deploy stamp or a configuration check; it installs and

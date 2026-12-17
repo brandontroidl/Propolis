@@ -1345,7 +1345,7 @@ mod tests {
                     _ => start + 1,
                 };
                 seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                for delim in [b':', b'='] {
+                for delim in *b":=" {
                     assert_eq!(
                         find_closing_delim(&es, &mut searches, start, delim),
                         scanned_closing(&es, start, delim),

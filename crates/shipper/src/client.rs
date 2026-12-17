@@ -268,24 +268,24 @@ pub async fn ship_cycle(
             read_limit,
         );
         report.refused += next.refused;
-        if let Some(pending) = in_flight.take() {
-            if next.batch.as_ref().map(|b| b.batch_hash) != Some(pending.batch_hash) {
-                tailer.rewind_batch();
-                tracing::error!(
-                    key,
-                    label,
-                    seq = pending.seq,
-                    "shipper: a batch was sent and never acknowledged, and its log no longer \
+        if let Some(pending) = in_flight.take()
+            && next.batch.as_ref().map(|b| b.batch_hash) != Some(pending.batch_hash)
+        {
+            tailer.rewind_batch();
+            tracing::error!(
+                key,
+                label,
+                seq = pending.seq,
+                "shipper: a batch was sent and never acknowledged, and its log no longer \
                      yields the same lines (rotated or truncated since), so it cannot be \
                      resent. The gateway may or may not hold it. Stopping rather than reusing \
                      the sequence number. To carry on, delete the in-flight record (the \
                      <collector id>.inflight.json file in the shipper state directory); lines \
                      the gateway holds may then be shipped again, and lines it never got may be \
                      lost"
-                );
-                report.stopped = Some(StopReason::InFlightLost { seq: pending.seq });
-                return Ok(report);
-            }
+            );
+            report.stopped = Some(StopReason::InFlightLost { seq: pending.seq });
+            return Ok(report);
         }
         let Some(batch) = next.batch else {
             if next.refused == 0 {
@@ -309,11 +309,11 @@ pub async fn ship_cycle(
             lines_read: next.lines_read,
             batch_hash: batch.batch_hash,
         };
-        if InFlight::load(state_dir, key, &confirmed)?.as_ref() != Some(&record) {
-            if let Err(e) = record.store(state_dir, key) {
-                tailer.rewind_batch();
-                return Err(e);
-            }
+        if InFlight::load(state_dir, key, &confirmed)?.as_ref() != Some(&record)
+            && let Err(e) = record.store(state_dir, key)
+        {
+            tailer.rewind_batch();
+            return Err(e);
         }
         let frame = encode_frame(&batch);
         let mut consecutive_retries: u32 = 0;

@@ -671,7 +671,8 @@ fn parse_hexdump<'a>(args: &[&'a str]) -> Option<HexdumpPlan<'a>> {
                 return None;
             }
             formats = formats.saturating_add(1);
-        } else if let Some(attached) = arg.strip_prefix("-n") {
+        } else {
+            let attached = arg.strip_prefix("-n")?;
             let text = if attached.is_empty() {
                 let next = args.get(i).copied()?;
                 i = i.saturating_add(1);
@@ -680,8 +681,6 @@ fn parse_hexdump<'a>(args: &[&'a str]) -> Option<HexdumpPlan<'a>> {
                 attached
             };
             plan.length = Some(parse_plain_number(text)?);
-        } else {
-            return None;
         }
     }
     (formats == 1).then_some(plan)

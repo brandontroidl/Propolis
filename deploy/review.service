@@ -103,7 +103,9 @@ LimitNOFILE=1024
 #   1. Run `strace -c -f /usr/local/bin/review daemon` under representative load (a populated
 #      queue, at least one approved entry, at least one enabled vendor actually reachable).
 #   2. Derive the minimum syscall set from the trace.
-#   3. Replace the two SystemCallFilter lines below with that exact allowlist.
+#   3. Run `deploy/syscall-profile.sh review.service TRACE...` on the trace files and install its output as
+#      /etc/systemd/system/review.service.d/50-syscall-allowlist.conf. It replaces the two lines below, which
+#      stay as the shipped floor; first run it in its default EPERM mode (docs/security/hardening-checklist.md).
 #   4. Re-test under the restricted filter, and repeat whenever the binary's syscall surface
 #      changes (a dependency bump, a new code path).
 SystemCallFilter=@system-service

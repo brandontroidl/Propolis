@@ -103,7 +103,9 @@ LimitNOFILE=4096
 #      collector completing the mTLS handshake, shipping several batches, and reconnecting after a
 #      dropped connection.
 #   2. Derive the minimum syscall set from the trace.
-#   3. Replace the two SystemCallFilter lines below with that exact allowlist.
+#   3. Run `deploy/syscall-profile.sh gateway.service TRACE...` on the trace files and install its output as
+#      /etc/systemd/system/gateway.service.d/50-syscall-allowlist.conf. It replaces the two lines below, which
+#      stay as the shipped floor; first run it in its default EPERM mode (docs/security/hardening-checklist.md).
 #   4. Re-test under the restricted filter, and repeat whenever the binary's syscall surface
 #      changes (a dependency bump, a new code path).
 SystemCallFilter=@system-service

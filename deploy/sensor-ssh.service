@@ -126,7 +126,9 @@ LimitNOFILE=4096
 #      SCP/SFTP upload) - drive it with a real client, not a handshake stub, so the trace covers
 #      the fake shell and transfer paths too.
 #   2. Derive the minimum syscall set from the trace.
-#   3. Replace the two SystemCallFilter lines below with that exact allowlist.
+#   3. Run `deploy/syscall-profile.sh sensor-ssh.service TRACE...` on the trace files and install its output as
+#      /etc/systemd/system/sensor-ssh.service.d/50-syscall-allowlist.conf. It replaces the two lines below, which
+#      stay as the shipped floor; first run it in its default EPERM mode (docs/security/hardening-checklist.md).
 #   4. Re-test that the sensor still functions correctly under the restricted filter, and repeat
 #      this whenever the binary's syscall surface changes (a dependency bump, a new code path).
 SystemCallFilter=@system-service

@@ -51,7 +51,8 @@
 # PROPOLIS_CC_STAMP, PROPOLIS_CC_LOGROTATE_STATE, PROPOLIS_CC_LOGROTATE_POLICY,
 # PROPOLIS_CC_LOGROTATE_GUARD, PROPOLIS_CC_WATCH_HOME, PROPOLIS_CC_WATCH_ACCOUNT,
 # PROPOLIS_CC_BACKUP_DIR, PROPOLIS_CC_GATEWAY_SPOOL_DIR (the spool directory when gateway.env sets
-# none). PROPOLIS_CC_LOG_STALE_HOURS (default 24)
+# none), PROPOLIS_CC_SPOOL_DIRS (space-separated spool directories to check for mount flags).
+# PROPOLIS_CC_LOG_STALE_HOURS (default 24)
 # is the age past which a log on a running sensor is reported as quiet.
 #
 # The output is plain ASCII: every value read from an env file is passed through `clean` first, so
@@ -1651,6 +1652,49 @@ check_clock() {
     esac
 }
 
+# The spool and quarantine directories hold bytes an attacker chose. install.sh creates the
+# directories and prints the fstab lines but cannot size a mount, so whether noexec,nosuid,nodev
+# is really in effect is only knowable here. Only directories that exist are checked, so a
+# collector or a host without the fetcher is not told about mounts it does not have.
+SPOOL_DIRS_DEFAULT="/var/spool/propolis/catchall /var/spool/propolis/ssh /var/spool/propolis/adb /var/spool/propolis/ftp /var/spool/propolis/telnet /var/spool/propolis/tftp /var/spool/propolis/mqtt /var/spool/propolis/fetched /var/lib/propolis/spool"
+check_spool_mounts() {
+    local d opts flag lacking present=() bad=0 unread=0
+    for d in ${PROPOLIS_CC_SPOOL_DIRS:-$SPOOL_DIRS_DEFAULT}; do
+        if [ -d "$d" ]; then present+=("$d"); fi
+    done
+    [ "${#present[@]}" -gt 0 ] || return 0
+    if ! have findmnt; then
+        global spool-mounts unknown "findmnt is not available, so the spool mount flags are unknown"
+        return
+    fi
+    for d in "${present[@]}"; do
+        opts="$(findmnt -n -o OPTIONS --target "$d" 2>/dev/null || true)"
+        if [ -z "$opts" ]; then
+            unread=$((unread + 1))
+            continue
+        fi
+        lacking=""
+        for flag in noexec nosuid nodev; do
+            case ",$opts," in
+                *",$flag,"*) ;;
+                *) lacking="$lacking${lacking:+,}$flag" ;;
+            esac
+        done
+        if [ -n "$lacking" ]; then
+            bad=$((bad + 1))
+            finding warn "spool-mounts" "spool-mount:$d" "$d is on a mount without $lacking: a captured file stored there is one chmod from being executable, and the never-execute guarantee then rests on the daemon alone" \
+                "add 'tmpfs $d tmpfs noexec,nosuid,nodev,size=256M 0 0' (or a dedicated partition with those options) to /etc/fstab, run sudo mount -a, then confirm with: findmnt $(q "$d")" manual
+        fi
+    done
+    if [ "$bad" -gt 0 ]; then
+        global spool-mounts warn "$bad of ${#present[@]} spool directories lack noexec,nosuid,nodev"
+    elif [ "$unread" -gt 0 ]; then
+        global spool-mounts unknown "findmnt reported nothing for $unread of ${#present[@]} spool directories"
+    else
+        global spool-mounts ok "${#present[@]} spool directories mounted noexec,nosuid,nodev"
+    fi
+}
+
 # The rotation guard (deploy/logrotate-guard.sh) skips a log whose reader has not caught up by
 # reading the reader's saved cursor, and rotates anyway when it cannot find one. Each log in the
 # intake list therefore needs a cursor file the guard can see: one under the cursor directory, and
@@ -2473,6 +2517,7 @@ check_rotation
 check_backup
 check_alerting
 check_clock
+check_spool_mounts
 check_binaries
 check_intake_list
 check_gateway_spool

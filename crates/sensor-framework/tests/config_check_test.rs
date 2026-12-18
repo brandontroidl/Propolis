@@ -425,6 +425,15 @@ echo "ERROR: You need to be root to run this script" >&2; exit 1
             r#"if [ -f "$STUB_STATE/ntp_unsynced" ]; then echo no; else echo yes; fi
 "#,
         );
+        // The mount options of a directory come from state/mount_opts/<basename>; an unlisted
+        // directory is on a fully hardened mount, and an empty file is findmnt printing nothing.
+        self.exec(
+            "stubs/findmnt",
+            r#"for a in "$@"; do last="$a"; done
+f="$STUB_STATE/mount_opts/${last##*/}"
+if [ -f "$f" ]; then cat "$f"; else echo rw,nosuid,nodev,noexec,relatime; fi
+"#,
+        );
         self.exec(
             "stubs/psql",
             r#"d="$STUB_STATE"
@@ -506,7 +515,16 @@ cat "$d/psql_out"
             .env("PROPOLIS_CC_BACKUP_DIR", self.p("state/backups"))
             .env("PROPOLIS_CC_ALERT_HOOK", self.p("sbin/propolis-alert"))
             // Absent until a test creates it, so a run never looks at this host's own spool.
-            .env("PROPOLIS_CC_GATEWAY_SPOOL_DIR", self.p("spool/gateway"));
+            .env("PROPOLIS_CC_GATEWAY_SPOOL_DIR", self.p("spool/gateway"))
+            // Absent until a test creates them, so a run never looks at this host's own mounts.
+            .env(
+                "PROPOLIS_CC_SPOOL_DIRS",
+                format!(
+                    "{} {}",
+                    self.p("spool/m1").display(),
+                    self.p("spool/m2").display()
+                ),
+            );
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -2684,6 +2702,10 @@ fn fix_scenarios() -> Vec<Scenario> {
                 fx.write("etc/backup-recipients.txt", "age1example\n");
             },
         ),
+        ("a spool directory on a mount without noexec", |fx| {
+            fx.write("state/mount_opts/m1", "rw,relatime\n");
+            std::fs::create_dir_all(fx.p("spool/m1")).unwrap();
+        }),
         ("a stale plaintext backup", |fx| {
             fx.write(
                 "state/backup-status/last-success",
@@ -4935,4 +4957,56 @@ fn a_unix_socket_database_url_reaches_psql_as_the_socket_directory() {
             "{log}"
         );
     }
+}
+
+/// The spool and quarantine directories are checked for noexec,nosuid,nodev where they exist.
+#[test]
+fn spool_mounts_are_checked_for_the_flags_that_keep_captured_bytes_inert() {
+    let fx = Fx::new();
+    let global = |fx: &Fx| -> (String, String) {
+        let v = fx.json();
+        match v["global"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "spool-mounts")
+        {
+            Some(r) => (
+                r["state"].as_str().unwrap().to_string(),
+                r["text"].as_str().unwrap().to_string(),
+            ),
+            None => (String::new(), String::new()),
+        }
+    };
+    // No such directory on this host (a collector, or no fetcher): nothing to say.
+    assert_eq!(global(&fx).0, "");
+    assert!(!finding_ids(&fx).contains(&"spool-mount".to_string()));
+
+    std::fs::create_dir_all(fx.p("spool/m1")).unwrap();
+    std::fs::create_dir_all(fx.p("spool/m2")).unwrap();
+    assert_eq!(global(&fx).0, "ok");
+
+    // One flag missing names exactly that flag, and only that directory.
+    fx.write("state/mount_opts/m2", "rw,nosuid,noexec,relatime\n");
+    let (level, text) = global(&fx);
+    assert_eq!(
+        (level.as_str(), text.as_str()),
+        ("warn", "1 of 2 spool directories lack noexec,nosuid,nodev")
+    );
+    let found = fx.json()["findings"].as_array().unwrap().clone();
+    let hit: Vec<_> = found.iter().filter(|f| f["id"] == "spool-mount").collect();
+    assert_eq!(hit.len(), 1);
+    let msg = hit[0]["message"].as_str().unwrap();
+    assert!(msg.contains("m2") && msg.contains("without nodev"), "{msg}");
+
+    // A flag that only appears inside another option is not the flag.
+    fx.write("state/mount_opts/m2", "rw,nosuid,nodev,noexec_x,relatime\n");
+    assert_eq!(global(&fx).0, "warn");
+
+    // findmnt printing nothing is unknown, not a pass.
+    fx.write("state/mount_opts/m2", "");
+    assert_eq!(global(&fx).0, "unknown");
+
+    fx.remove_stub("findmnt");
+    assert_eq!(global(&fx).0, "unknown");
 }

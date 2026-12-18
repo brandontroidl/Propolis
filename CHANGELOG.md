@@ -4,6 +4,11 @@
 
 ### Added
 
+- **`config-check.sh` verifies the spool mounts** - each existing spool and quarantine directory
+  (`/var/spool/propolis/*`, `/var/lib/propolis/spool`) is read with `findmnt`, and a directory on a
+  mount without `noexec`, `nosuid` or `nodev` raises a `spool-mount` warning naming the missing
+  flags and the fstab line to add. Directories that do not exist on the host (a collector, no
+  fetcher) are not reported (`deploy/config-check.sh#check_spool_mounts`).
 - **Collectors table on the fleet pane** - one row per site of a split deployment: last stats line
   (silent after ten minutes, the same rule as `collector-silent`), sensors reporting, listeners
   proven and confirmed. A declared collector that never reported shows as `never reported`

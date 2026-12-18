@@ -49,7 +49,8 @@ is ticked.
       [hardening checklist](../security/hardening-checklist.md).
 - [ ] The spool directories under `/var/spool/propolis` are mounted
       `noexec,nosuid,nodev`. `install.sh` prints the fstab lines and creates the
-      directories; it does not mount anything.
+      directories; it does not mount anything. `sudo ./deploy/config-check.sh` reads the
+      mount flags and raises `spool-mount` for each existing directory that lacks one.
 - [ ] The sandboxing in the unit files is in effect on your systemd version:
       `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateUsers`,
       `MemoryDenyWriteExecute`, `NoExecPaths=/` (needs a merged `/usr`), and the

@@ -313,7 +313,7 @@ Owner: [overview/maturity-and-status.md](overview/maturity-and-status.md).
 | The V12 operator-console interface (theme system graphite/cream/system/hacker, evidence drawer, self-hosted fonts) merged post-tag at `dbf8c053`; the task brief's `2ed77827` is a later merge that contains it transitively, not the V12 merge. | `crates/console/src/templates/base_head.html:2,44-149`; `drawer_shell.html:1-3`; git history | IMPLEMENTED |
 | Fonts are embedded in the binary and served from a fixed 4-name allowlist; the deployed box makes no CDN font request. | `crates/console/src/routes/assets.rs:22-25,34-50` | IMPLEMENTED |
 | Test-count claims elsewhere are stale (tag says "770+"; CHANGELOG cites SP-era subtotals). Declared attribute count at HEAD is ~1054-1165 by grep - not a verified green run. | evidence 10/11 grep counts | [inferred] (attribute count, not executed) |
-| The "172-test authorized pentest, all findings remediated" claim (README/tag) has no harness in `crates/`. | README.md:81 | [not-evidenced] (outside code) |
+| The "172-test authorized pentest, all findings remediated" claim (`v0.1.0` tag message; no longer in the README) has no harness in `crates/`. | tag `v0.1.0` | [not-evidenced] (outside code) |
 | License = PolyForm Noncommercial 1.0.0. | README.md:83-85; LICENSE.md | IMPLEMENTED |
 
 ---

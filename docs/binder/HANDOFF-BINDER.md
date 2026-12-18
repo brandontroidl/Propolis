@@ -166,7 +166,7 @@ adapters, the two-tier feed with a fail-closed publisher, the console, the
 enrichment, ASN suppression, MaxMind GeoLite2 geo/ASN (requires an operator-
 supplied database directory; nothing is bundled), and ops self-alerting.
 
-**A claim not verified from source:** the `v0.1.0` tag message and README cite a
+**A claim not verified from source:** the `v0.1.0` tag message (not the current README) cites a
 *"172-test authorized pentest, all findings remediated."* No pentest harness is
 located under `crates/`, so this is recorded as an unverified maintainer claim;
 the tag's test-count figures ("770+", "172") predate ~180 commits of later work
@@ -753,7 +753,7 @@ code and deployment model, stated plainly, not defects to be discovered later.
   "sensors are egress-free" claim machine-checked for all of them. `sensor-catchall`
   lacks its own never-execute regression test (clean under the workspace grep).
 - **Unverified pentest claim.** The "172-test authorized pentest" cited by the
-  README and tag has no locatable harness under `crates/`; corroborate before
+  `v0.1.0` tag message has no locatable harness under `crates/`; corroborate before
   relying on it (see [audits](../history/audits.md)).
 
 ---

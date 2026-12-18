@@ -43,8 +43,8 @@ holes. Current sensor behavior is documented in
 
 ## Pentest claim (to be verified)
 
-The root [`README.md`](../../README.md) and the `v0.1.0` tag message state the
-project was tested with a **"172-test authorized pentest"** with "all findings
+The `v0.1.0` tag message states (the root [`README.md`](../../README.md) no longer
+does) that the project was tested with a **"172-test authorized pentest"** with "all findings
 remediated," covering protocol fuzzing, brute force, connection flooding, log
 injection, XSS/SQLi/CSRF, corroboration-gate bypass, hash-chain integrity, rogue
 collector injection, score manipulation, and resource exhaustion.

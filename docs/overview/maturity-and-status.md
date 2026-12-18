@@ -62,9 +62,10 @@ not a maturity gap in themselves).
 
 ## Claims not verified from source
 
-The `v0.1.0` tag message and README cite a **"172-test authorized pentest … all
-findings remediated"**; no pentest harness is located in `crates/`, so this is
-recorded as a **claim, not source-evidenced here**. Test-count figures elsewhere
+The `v0.1.0` tag message (the current README no longer repeats it) cites a **"172-test
+authorized pentest … all findings remediated"**; no pentest harness or report is in
+the repository, so this is recorded as a **claim, not source-evidenced here**, and
+nothing in this documentation relies on it. Test-count figures elsewhere
 (the tag's "770+") predate ~180 commits of subsequent work and are stale relative to
 the current tree.
 

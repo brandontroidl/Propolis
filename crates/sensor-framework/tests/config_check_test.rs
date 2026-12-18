@@ -2706,6 +2706,13 @@ fn fix_scenarios() -> Vec<Scenario> {
             fx.write("state/mount_opts/m1", "rw,relatime\n");
             std::fs::create_dir_all(fx.p("spool/m1")).unwrap();
         }),
+        ("the console bound to a routable address", |fx| {
+            fx.set_env_line(
+                "etc/propolis.env",
+                "PROPOLIS_CONSOLE_BIND=",
+                Some("PROPOLIS_CONSOLE_BIND=0.0.0.0:8080"),
+            );
+        }),
         ("a stale plaintext backup", |fx| {
             fx.write(
                 "state/backup-status/last-success",
@@ -5009,4 +5016,57 @@ fn spool_mounts_are_checked_for_the_flags_that_keep_captured_bytes_inert() {
 
     fx.remove_stub("findmnt");
     assert_eq!(global(&fx).0, "unknown");
+}
+
+/// The console is loopback by default; any other address is reported, and a host with no
+/// propolis.env (a collector) is not asked about a console it does not run.
+#[test]
+fn the_console_bind_is_reported_when_it_leaves_loopback() {
+    let fx = Fx::new();
+    let state = |fx: &Fx| -> Option<(String, String)> {
+        fx.json()["global"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "console-bind")
+            .map(|r| {
+                (
+                    r["state"].as_str().unwrap().to_string(),
+                    r["text"].as_str().unwrap().to_string(),
+                )
+            })
+    };
+    fx.set_env_line("etc/propolis.env", "PROPOLIS_CONSOLE_BIND=", None);
+    assert_eq!(state(&fx).unwrap().0, "ok");
+    for bind in ["127.0.0.1:8080", "[::1]:8080"] {
+        fx.set_env_line(
+            "etc/propolis.env",
+            "PROPOLIS_CONSOLE_BIND=",
+            Some(&format!("PROPOLIS_CONSOLE_BIND={bind}")),
+        );
+        assert_eq!(state(&fx).unwrap().0, "ok", "{bind}");
+        assert!(
+            !finding_ids(&fx).contains(&"console-bind-routable".to_string()),
+            "{bind}"
+        );
+    }
+    for bind in [
+        "0.0.0.0:8080",
+        "[::]:8080",
+        "192.0.2.10:8080",
+        "[2001:db8::1]:8443",
+    ] {
+        fx.set_env_line(
+            "etc/propolis.env",
+            "PROPOLIS_CONSOLE_BIND=",
+            Some(&format!("PROPOLIS_CONSOLE_BIND={bind}")),
+        );
+        assert_eq!(state(&fx).unwrap().0, "warn", "{bind}");
+        assert!(
+            finding_ids(&fx).contains(&"console-bind-routable".to_string()),
+            "{bind}"
+        );
+    }
+    std::fs::remove_file(fx.p("etc/propolis.env")).unwrap();
+    assert!(state(&fx).is_none());
 }

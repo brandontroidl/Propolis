@@ -1695,6 +1695,30 @@ check_spool_mounts() {
     fi
 }
 
+# The console serves plain HTTP and its /metrics route needs no login. Loopback is the default and
+# the posture the docs require; any other address carries the operator password across the network
+# in the clear unless something else terminates TLS in front of it, which only the operator knows.
+check_console_bind() {
+    local file="$ENV_DIR/propolis.env" bind host
+    [ -e "$file" ] || return 0
+    if [ ! -r "$file" ]; then
+        global console-bind unknown "$file is not readable"
+        return
+    fi
+    bind="$(read_env_var_in PROPOLIS_CONSOLE_BIND "$file")"
+    if [ -z "$bind" ]; then
+        global console-bind ok "loopback (default)"
+        return
+    fi
+    host="$(host_of "$bind")"
+    if is_loopback "$host"; then
+        global console-bind ok "loopback ($(clean "$bind"))"
+    else
+        global console-bind warn "$(clean "$bind") is not loopback"
+        finding warn "console-bind" "console-bind-routable" "PROPOLIS_CONSOLE_BIND in $file is $(clean "$bind"): the console speaks plain HTTP, so its password and session cookie cross the network in the clear and /metrics is unauthenticated, unless a TLS-terminating reverse proxy is the only way in"             "set PROPOLIS_CONSOLE_BIND=127.0.0.1:8080 in $file, front it with a TLS reverse proxy (docs/security/hardening-checklist.md section 4), then run: sudo systemctl restart propolis" manual
+    fi
+}
+
 # The rotation guard (deploy/logrotate-guard.sh) skips a log whose reader has not caught up by
 # reading the reader's saved cursor, and rotates anyway when it cannot find one. Each log in the
 # intake list therefore needs a cursor file the guard can see: one under the cursor directory, and
@@ -2518,6 +2542,7 @@ check_backup
 check_alerting
 check_clock
 check_spool_mounts
+check_console_bind
 check_binaries
 check_intake_list
 check_gateway_spool

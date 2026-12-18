@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`config-check.sh` flags a console bound off loopback** - a `PROPOLIS_CONSOLE_BIND` that is not
+  `127.0.0.1` or `::1` raises `console-bind-routable`: the console speaks plain HTTP and `/metrics`
+  needs no login, so only a TLS reverse proxy makes a routable bind safe. Silent on a host with no
+  `propolis.env`, such as a collector (`deploy/config-check.sh#check_console_bind`).
 - **`config-check.sh` verifies the spool mounts** - each existing spool and quarantine directory
   (`/var/spool/propolis/*`, `/var/lib/propolis/spool`) is read with `findmnt`, and a directory on a
   mount without `noexec`, `nosuid` or `nodev` raises a `spool-mount` warning naming the missing

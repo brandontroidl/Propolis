@@ -29,9 +29,16 @@ allowlist and replace the placeholder in each `deploy/*.service` unit.
 
 - Run each binary under representative load with `strace -c -f` (or
   `systemd-analyze syscall-filter` plus audit logs) to enumerate the syscalls it
-  actually issues.
-- Narrow `SystemCallFilter` to that set; keep `SystemCallArchitectures=native`.
-- Confirm the service still starts and captures after tightening.
+  actually issues. Capture both an attach to the running service and a start, since an attach
+  misses everything the process did before it.
+- Feed the trace files to `deploy/syscall-profile.sh UNIT TRACE...`: it prints a drop-in for
+  `/etc/systemd/system/UNIT.d/` that replaces the unit's lists with the union of what was seen
+  (plus `execve`, `exit`, `exit_group`, `restart_syscall`, `rt_sigreturn`) and keeps
+  `SystemCallArchitectures=native`. It installs nothing.
+- The drop-in sets `SystemCallErrorNumber=EPERM`, so on the first run a missed call fails with
+  an error in the journal instead of killing the process. Run one canary host through a day and
+  a restart, add the trace of any call that failed, and only then regenerate with `--kill`.
+- Repeat after every upgrade that changes a binary.
 
 Until this is done, treat the syscall sandbox as absent (see
 [residual-risks.md](./residual-risks.md)).

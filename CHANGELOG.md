@@ -4,6 +4,12 @@
 
 ### Added
 
+- **`deploy/syscall-profile.sh`** - turns `strace` output (a `-c` summary or a raw log, several files
+  united) into a systemd drop-in that narrows one unit's `SystemCallFilter` to the calls actually
+  seen, defaulting to `SystemCallErrorNumber=EPERM` so a missed call fails loudly on a canary host
+  before `--kill` makes it fatal. It prints text and installs nothing. The shipped units keep their
+  broad allowlist; the narrowed list is derived per host under real load
+  (`deploy/syscall-profile.sh`, `docs/security/hardening-checklist.md`).
 - **`config-check.sh` flags a console bound off loopback** - a `PROPOLIS_CONSOLE_BIND` that is not
   `127.0.0.1` or `::1` raises `console-bind-routable`: the console speaks plain HTTP and `/metrics`
   needs no login, so only a TLS reverse proxy makes a routable bind safe. Silent on a host with no

@@ -440,6 +440,8 @@ async fn download_feed(
         "pf" => ("pf", "text/plain"),
         "alias" => ("alias", "text/plain"),
         "rpz" => ("rpz", "text/plain"),
+        "dnsbl" => ("dnsbl", "text/plain"),
+        "stix" => ("stix", "application/stix+json"),
         _ => return download_not_found(),
     };
 

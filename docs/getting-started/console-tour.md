@@ -133,7 +133,7 @@ The **Status** tab reads the published manifest: entry counts per tier and per
 retention window, when it was built, and what the exclusions removed. The **Entries**
 tab lists the addresses in the published files, read from those files rather than the
 database, so it cannot disagree with what was published. Every feed is downloadable in
-nine formats, from plain text to nftables, pf and RPZ.
+eleven formats, from plain text to nftables, pf, RPZ, a DNSBL zone and STIX 2.1.
 
 ## Samples
 

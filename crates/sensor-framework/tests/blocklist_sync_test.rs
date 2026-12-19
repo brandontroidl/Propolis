@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const FORMATS: [&str; 9] = [
-    "txt", "json", "csv", "cidr", "ipset", "nft", "pf", "alias", "rpz",
+const FORMATS: [&str; 11] = [
+    "txt", "json", "csv", "cidr", "ipset", "nft", "pf", "alias", "rpz", "dnsbl", "stix",
 ];
 /// The build hour every fixture file states.
 const BUILD_TIME: &str = "2026-10-14T00:00:00Z";
@@ -77,6 +77,37 @@ fn feed_file(feed: &str, ext: &str) -> String {
              @ IN SOA localhost. hostmaster.localhost. 2026101400 3600 600 86400 300\n\
              @ IN NS localhost.\n32.1.2.0.192.rpz-ip CNAME .\n128.7.zz.db8.2001.rpz-ip CNAME .\n"
         ),
+        "dnsbl" => {
+            let v6 = format!("7{}.8.b.d.0.1.0.0.2", ".0".repeat(23));
+            let txt = format!("IN TXT \"Listed by Propolis ({feed} tier)\"");
+            format!(
+                "; Propolis DNSBL - {feed} tier\n; Generated: {t}\n$TTL 300\n\
+                 @ IN SOA localhost. hostmaster.localhost. 2026101400 3600 600 86400 300\n\
+                 @ IN NS localhost.\n\
+                 1.2.0.192 IN A 127.0.0.2\n1.2.0.192 {txt}\n\
+                 {v6} IN A 127.0.0.2\n{v6} {txt}\n"
+            )
+        }
+        "stix" => {
+            let ts = format!("{}.000Z", t.trim_end_matches('Z'));
+            let ident = "identity--fd5563d7-a0d7-54d7-8c56-55ca576f33d6";
+            let first = "2026-01-01T00:00:00.000Z";
+            let i4 = "indicator--c49add3c-8528-5179-ac5e-415fe48e6d18";
+            let i6 = "indicator--ca1cace6-8be8-5b89-801f-bd9dcd44b82e";
+            let indicator = |id: &str, kind: &str, ip: &str| {
+                format!(
+                    r#"{{"type":"indicator","spec_version":"2.1","id":"{id}","created_by_ref":"{ident}","created":"{ts}","modified":"{ts}","name":"{ip}","indicator_types":["malicious-activity"],"pattern":"[{kind}:value = '{ip}']","pattern_type":"stix","pattern_version":"2.1","valid_from":"{ts}","valid_until":"{ts}"}}"#
+                )
+            };
+            format!(
+                "{{\"type\":\"bundle\",\"id\":\"bundle--c49add3c-8528-5179-ac5e-415fe48e6d18\",\"objects\":[\n\
+                 {{\"type\":\"identity\",\"spec_version\":\"2.1\",\"id\":\"{ident}\",\"created\":\"{first}\",\"modified\":\"{first}\",\"name\":\"Propolis\",\"identity_class\":\"system\"}},\n\
+                 {{\"type\":\"grouping\",\"spec_version\":\"2.1\",\"id\":\"grouping--ca1cace6-8be8-5b89-801f-bd9dcd44b82e\",\"created_by_ref\":\"{ident}\",\"created\":\"{first}\",\"modified\":\"{ts}\",\"name\":\"Propolis {feed} tier\",\"context\":\"suspicious-activity\",\"object_refs\":[\"{i4}\",\"{i6}\"]}},\n\
+                 {},\n{}\n]}}\n",
+                indicator(i4, "ipv4-addr", V4),
+                indicator(i6, "ipv6-addr", V6)
+            )
+        }
         other => panic!("no fixture content for .{other}"),
     }
 }

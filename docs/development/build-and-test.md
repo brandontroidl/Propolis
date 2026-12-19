@@ -129,7 +129,7 @@ is not reserved. The `review` crate's `test-public-ranges` feature
 Counted by `#[test]` / `#[tokio::test]` / `#[sqlx::test]` attributes. "Unit" = under
 `crates/<c>/src/` (`#[cfg(test)]`); "integration" = under `crates/<c>/tests/`.
 
-- **Total: 5280 test functions** (3063 unit + 2217 integration).
+- **Total: 5287 test functions** (3063 unit + 2224 integration).
 - **DB-backed (`sqlx::test`): 584** - console 272, review 155, core-scoring 53, intake 45, propolis 26, feed 23, fleet 10. These provision a fresh database per test.
 - **Ignored: exactly 3.** `live_forward_confirmed_reverse_lookup_of_a_stable_public_ip`
   in `crates/console/src/rdns.rs`, a live reverse-lookup test `#[ignore]`d so the
@@ -164,7 +164,7 @@ Per-crate breakdown:
 | collector-wire | 9 | 0 | - |
 | console | 198 | 295 | auth_test, campaigns_test, ledger_count_test, ledger_scan_test, render_off_worker, rollup_pages_test, rollup_test, routes_test, samples_load_more_test, samples_transport_test, samples_truncated_test, search_signal_type_test, server_test, timeline_test |
 | core-scoring | 111 | 46 | append_gate, batch_equivalence, coverage, end_to_end, migrations, replay, repository, smoke, telemetry |
-| feed | 43 | 102 | builder_test, exclusion_test, export_test, firewall_export_test, publisher_test, sync_check_test |
+| feed | 43 | 109 | builder_test, exclusion_test, export_test, firewall_export_test, publisher_test, stix_dnsbl_export_test, sync_check_test |
 | fleet | 40 | 36 | deploy_inventory_test, probe_test, stats_test, store_test |
 | gateway | 12 | 22 | handshake, logging, spool, verify |
 | geoip | 4 | 0 | - |
@@ -190,7 +190,7 @@ Per-crate breakdown:
 | sensor-wire | 33 | 0 | - |
 | shipper | 6 | 40 | acceptance, audit_regressions, batcher, config, end_to_end, logging, stalled_gateway |
 | watch | 16 | 23 | config, read_only, status, stream |
-| **Total** | **3063** | **2217** | |
+| **Total** | **3063** | **2224** | |
 
 ### Test styles by layer
 

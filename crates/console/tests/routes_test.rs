@@ -5086,10 +5086,29 @@ async fn feed_download_returns_file_content_with_correct_type(pool: PgPool) {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("aggressive.json"), r#"{"entries":[]}"#).unwrap();
     std::fs::write(tmp.path().join("standard.csv"), "ip,score\n").unwrap();
+    std::fs::write(tmp.path().join("standard.stix"), "{}\n").unwrap();
+    std::fs::write(tmp.path().join("standard.dnsbl"), "; zone\n").unwrap();
 
     let state = test_state_with_feed_dir(pool, Some(tmp.path().to_path_buf()));
     let (_, cookie) = state.sessions.create();
     let app = test_app(state);
+
+    for (format, content_type) in [("stix", "application/stix+json"), ("dnsbl", "text/plain")] {
+        let response = app
+            .clone()
+            .oneshot(get_request(
+                &format!("/feed/download/standard/{format}"),
+                Some(&format!("{}={cookie}", auth::SESSION_COOKIE)),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{format}");
+        assert_eq!(
+            response.headers().get("content-type").unwrap(),
+            content_type,
+            "{format}"
+        );
+    }
 
     let response = app
         .clone()

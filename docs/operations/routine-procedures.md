@@ -230,7 +230,7 @@ writes:
 
 - the feed directory itself is a symbolic link;
 - an entry is not `manifest.json` or `aggressive`, `standard` or `all-<n>h|d`
-  with one of the publisher's nine formats, a feed is missing one of those
+  with one of the publisher's eleven formats, a feed is missing one of those
   formats, or there are more than 16 retention windows;
 - a file is not a regular file with exactly one link (a symlink, a hard link, a
   FIFO, a device), is over 32 MiB, or the build is over 256 MiB in all;

@@ -184,7 +184,7 @@ disk. Both path segments are validated **before** touching the filesystem.
   is a **shape check** that admits no `.`, `/`, or `\`, so no accepted value can traverse
   out of the feed directory.
 - `format` is matched against a fixed set → (extension, content-type)
-  (`crates/console/src/routes/feed.rs#download_feed`). **9 formats:**
+  (`crates/console/src/routes/feed.rs#download_feed`). **11 formats:**
 
   | Format | Extension | Content-Type |
   |---|---|---|
@@ -197,6 +197,8 @@ disk. Both path segments are validated **before** touching the filesystem.
   | `pf` | `.pf` | `text/plain` |
   | `alias` | `.alias` | `text/plain` |
   | `rpz` | `.rpz` | `text/plain` |
+  | `dnsbl` | `.dnsbl` | `text/plain` |
+  | `stix` | `.stix` | `application/stix+json` |
 
 - The path is built as `{tier}.{extension}` under the feed directory
   (`PROPOLIS_FEED_OUTPUT_DIR`, see [environment variables](environment-variables.md)) and

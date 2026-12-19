@@ -194,7 +194,7 @@ What decides a listing is when the address last earned it.
 - **Timestamps.** Every exported time is rounded to the hour so the feed does not reveal
   exactly when your sensors saw something.
 - **Atomic publish.** Every format (`.txt`, `.json`, `.csv`, `.cidr`, `.ipset`, `.nft`,
-  `.pf`, `.alias`, `.rpz`) and a manifest are written to a staging directory
+  `.pf`, `.alias`, `.rpz`, `.dnsbl`, `.stix`) and a manifest are written to a staging directory
   on the same filesystem, fsynced, re-checked against the exclusions, and swapped into
   place with two renames: the live directory is moved aside, then staging takes its
   place. An error at any point leaves the previous feed untouched - if the second rename

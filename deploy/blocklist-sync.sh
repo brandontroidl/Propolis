@@ -67,7 +67,7 @@ fi
 
 # The publisher's formats, one file per feed each (crates/feed/src/publisher.rs, write_tier); a
 # test holds this list to the publisher's.
-FORMATS=(txt json csv cidr ipset nft pf alias rpz)
+FORMATS=(txt json csv cidr ipset nft pf alias rpz dnsbl stix)
 
 # --check [FEED_DIR]: validate the build and stop. See the header.
 CHECK_ONLY=0
@@ -473,6 +473,62 @@ if ($ext eq "txt") {
     return 1 if $t =~ /\A32\.($OCTET)\.($OCTET)\.($OCTET)\.($OCTET)\.rpz-ip CNAME \.\z/ && $1 < 256 && $2 < 256 && $3 < 256 && $4 < 256;
     return $t =~ /\A(128\.[0-9a-fz.]+)\.rpz-ip CNAME \.\z/ && rpz6_owner($1);
   }, "an address trigger as the publisher writes it");
+} elsif ($ext eq "dnsbl") {
+  want("; Propolis DNSBL - $name tier", "title line");
+  my $serial = ($l[$i] // "") =~ /\A; Generated: ([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):/ ? "$1$2$3$4" : "";
+  want_re(qr/\A; Generated: $TS\z/, "Generated line");
+  want("\$TTL 300", "TTL line");
+  want("\@ IN SOA localhost. hostmaster.localhost. $serial 3600 600 86400 300", "SOA record with the build hour as its serial");
+  want("\@ IN NS localhost.", "NS record");
+  # A listed name is the address reversed: four octets, or the 32 nibbles of the expanded address.
+  # Each is an A record of 127.0.0.2 and a TXT record naming the tier, and nothing else.
+  sub dnsbl_owner {
+    my $o = shift;
+    return v4("$4.$3.$2.$1") if $o =~ /\A($OCTET)\.($OCTET)\.($OCTET)\.($OCTET)\z/;
+    return 0 unless $o =~ /\A(?:[0-9a-f]\.){31}[0-9a-f]\z/;
+    my $h = join("", reverse split(/\./, $o));
+    return !mapped(map { hex(substr($h, 4 * $_, 4)) } 0 .. 7);
+  }
+  while ($i < @l) {
+    my $owner = $l[$i] =~ /\A(\S+) IN A 127\.0\.0\.2\z/ ? $1 : "";
+    dnsbl_owner($owner) or bad("line " . ($i + 1) . " is not a listing as the publisher writes it");
+    $i++;
+    (defined $l[$i] && $l[$i] eq "$owner IN TXT \"Listed by Propolis ($name tier)\"") or bad("line " . ($i + 1) . " is not the text record of $owner");
+    $i++;
+  }
+} elsif ($ext eq "stix") {
+  # One JSON object per line between a header and a closing line; every line is held to the exact
+  # shape the publisher writes (crates/feed/src/export/stix.rs), version-5 ids included.
+  my $U = qr/[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/;
+  my $D = qr/[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])/;
+  my $TSM = qr/${D}T(?:[01][0-9]|2[0-3]):00:00\.000Z/;
+  my $FIRST = "2026-01-01T00:00:00.000Z";
+  my $IDENT = "identity--fd5563d7-a0d7-54d7-8c56-55ca576f33d6";
+  want_re(qr/\A\{"type":"bundle","id":"bundle--$U","objects":\[\z/, "bundle header");
+  (@l - $i >= 2 && $l[-1] eq "]}") or bad("is not a bundle the publisher writes");
+  my @o = @l[$i .. $#l - 1];
+  for my $k (0 .. $#o) {
+    ($k == $#o ? ($o[$k] !~ /,\z/) : ($o[$k] =~ s/,\z//)) or bad("object " . ($k + 1) . " has a comma where the publisher writes none, or lacks one");
+  }
+  $o[0] eq qq~{"type":"identity","spec_version":"2.1","id":"$IDENT","created":"$FIRST","modified":"$FIRST","name":"Propolis","identity_class":"system"}~
+    or bad("object 1 is not the identity");
+  @o != 2 or bad("holds a grouping without indicators, or an indicator without a grouping");
+  if (@o > 2) {
+    my @ids; my %seen;
+    for my $k (2 .. $#o) {
+      $o[$k] =~ /\A\{"type":"indicator","spec_version":"2.1","id":"(indicator--$U)","created_by_ref":"\Q$IDENT\E","created":"$TSM","modified":"($TSM)","name":"([0-9a-f:.]{2,45})","indicator_types":\["malicious-activity"\],"pattern":"\[(ipv[46]-addr):value = \x27([0-9a-f:.]{2,45})\x27\]","pattern_type":"stix","pattern_version":"2.1","valid_from":"($TSM)","valid_until":"$TSM"\}\z/
+        or bad("object " . ($k + 1) . " is not an indicator the publisher writes");
+      my ($id, $modified, $nm, $kind, $addr, $from) = ($1, $2, $3, $4, $5, $6);
+      ($nm eq $addr && $modified eq $from) or bad("object " . ($k + 1) . " names one address in its name and another in its pattern");
+      (($kind eq "ipv4-addr" && v4($addr)) || ($kind eq "ipv6-addr" && v6_listed($addr))) or bad("object " . ($k + 1) . " does not name an address of its family");
+      $seen{$addr}++ and bad("object " . ($k + 1) . " lists $addr again");
+      push @ids, $id;
+    }
+    $o[1] =~ /\A\{"type":"grouping","spec_version":"2.1","id":"grouping--$U","created_by_ref":"\Q$IDENT\E","created":"\Q$FIRST\E","modified":"$TSM","name":"Propolis \Q$name\E tier","context":"suspicious-activity","object_refs":\[([^\]]+)\]\}\z/
+      or bad("object 2 is not the grouping the publisher writes");
+    my $refs = $1;
+    $refs eq join(",", map { "\"$_\"" } @ids) or bad("the grouping does not list the indicators, in order");
+  }
 } else {
   bad("has no content rule; add one before publishing a new format");
 }

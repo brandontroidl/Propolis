@@ -265,6 +265,35 @@ fn a_firewall_file_carrying_a_command_of_its_own_is_refused() {
         s + "*.example.com CNAME rpz-passthru.\n"
     });
     refused("aggressive.pf", |s| s + "pass in all\n");
+    // The DNSBL zone and the STIX bundle are data for other software, and are held to the same
+    // rule: exactly what the publisher writes and nothing a consumer could act on.
+    refused("aggressive.dnsbl", |s| {
+        s + "evil.example.com IN A 127.0.0.2\n"
+    });
+    refused("aggressive.dnsbl", |s| {
+        s.replace(" IN A 127.0.0.2", " IN A 127.0.0.3")
+    });
+    refused("aggressive.dnsbl", |s| {
+        s + "7.30.10.45 IN CNAME example.com.\n"
+    });
+    refused("aggressive.dnsbl", |s| {
+        s.replace("(aggressive tier)", "(standard tier)")
+    });
+    refused("aggressive.stix", |s| {
+        s.replace("malicious-activity", "benign")
+    });
+    refused("aggressive.stix", |s| {
+        s.replace("\"pattern_type\":\"stix\"", "\"pattern_type\":\"snort\"")
+    });
+    refused("aggressive.stix", |s| {
+        s.replace("[ipv4-addr:value", "[domain-name:value")
+    });
+    refused("aggressive.stix", |s| {
+        s.replace("\"context\":\"suspicious-activity\"", "\"context\":\"x\"")
+    });
+    refused("aggressive.stix", |s| {
+        s.replace("]}\n", ",\n{\"type\":\"relationship\"}\n]}\n")
+    });
 }
 
 #[test]

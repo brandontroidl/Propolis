@@ -223,6 +223,67 @@ pub fn export_rpz(tier_name: &str, generated: DateTime<Utc>, entries: &[FeedEntr
     out
 }
 
+/// A DNSBL zone: the feed as a DNS blocklist to be served as an ordinary zone, for software that
+/// asks "is this address listed" by name (an IRC server or a mail server checking a connecting
+/// peer). A lookup of the address with its octets reversed under the zone's origin, as in
+/// `7.30.10.45.<origin>`, answers `127.0.0.2` when listed and NXDOMAIN when not. An IPv6 address is
+/// the 32 nibbles of its expanded form, reversed and dot-separated, the same way `ip6.arpa` spells
+/// it.
+///
+/// Owner names are relative to the origin the zone is loaded under, so the file carries no `$ORIGIN`
+/// and the operator chooses the zone. Each listed name gets the `A` record and a `TXT` record naming
+/// the tier, so a mail log or an IRC notice says what the listing is. Like every format here it is
+/// complete (a rebuild replaces the zone) and an empty feed is a valid zone that lists nothing.
+pub fn export_dnsbl(tier_name: &str, generated: DateTime<Utc>, entries: &[FeedEntry]) -> String {
+    let (v4, v6) = families(entries);
+    let hour = crate::coarsen_to_hour(generated);
+    let serial = format!(
+        "{:04}{:02}{:02}{:02}",
+        hour.year(),
+        hour.month(),
+        hour.day(),
+        hour.hour()
+    );
+    let mut out = format!(
+        "; Propolis DNSBL - {} tier\n\
+         ; Generated: {}\n\
+         $TTL 300\n\
+         @ IN SOA localhost. hostmaster.localhost. {serial} 3600 600 86400 300\n\
+         @ IN NS localhost.\n",
+        tier_name,
+        format_timestamp(generated),
+    );
+    let listing = |owner: String, out: &mut String| {
+        out.push_str(&format!("{owner} IN A 127.0.0.2\n"));
+        out.push_str(&format!(
+            "{owner} IN TXT \"Listed by Propolis ({tier_name} tier)\"\n"
+        ));
+    };
+    for address in &v4 {
+        let [a, b, c, d] = address.octets();
+        listing(format!("{d}.{c}.{b}.{a}"), &mut out);
+    }
+    for address in &v6 {
+        listing(dnsbl_ipv6_owner(*address), &mut out);
+    }
+    out
+}
+
+/// The 32 nibbles of an IPv6 address, last first, one label each: `2001:db8::7` is
+/// `7.0.0.0. ... .8.b.d.0.1.0.0.2`.
+fn dnsbl_ipv6_owner(address: Ipv6Addr) -> String {
+    let hex: String = address
+        .octets()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    hex.chars()
+        .rev()
+        .map(String::from)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 /// The RPZ owner-name labels for one IPv4 address: the prefix length, then the octets reversed.
 /// `45.10.30.7` is `32.7.30.10.45`. Without the leading `32` the name is not an address trigger
 /// at all and the resolver ignores it.

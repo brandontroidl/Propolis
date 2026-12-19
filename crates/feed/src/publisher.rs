@@ -313,6 +313,14 @@ fn write_tier(
         &staging.join(format!("{name}.rpz")),
         crate::export::export_rpz(name, generated, entries).as_bytes(),
     )?;
+    write_file_synced(
+        &staging.join(format!("{name}.dnsbl")),
+        crate::export::export_dnsbl(name, generated, entries).as_bytes(),
+    )?;
+    write_file_synced(
+        &staging.join(format!("{name}.stix")),
+        crate::export::export_stix(name, generated, valid_until, entries).as_bytes(),
+    )?;
 
     // Integrity self-check: re-read the plain-text file just written and confirm its on-disk
     // digest matches what was just generated, before that digest is recorded in `manifest.json` -

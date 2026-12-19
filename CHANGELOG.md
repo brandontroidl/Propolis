@@ -4,6 +4,13 @@
 
 ### Added
 
+- **DNSBL zone and STIX 2.1 feed formats** - every feed is also published as `.dnsbl` (a zone to
+  load under an origin of your choice, answering `127.0.0.2` for a listed address, with a `TXT`
+  naming the tier) and `.stix` (a STIX 2.1 bundle of address indicators with stable UUIDv5 ids and
+  a grouping that names the tier; no score or confidence). `blocklist-sync.sh` holds both to the
+  exact text the publisher writes, and the console downloads them like the other formats
+  (`crates/feed/src/export/firewall.rs#export_dnsbl`, `crates/feed/src/export/stix.rs`). Propolis
+  does not serve TAXII.
 - **`deploy/syscall-profile.sh`** - turns `strace` output (a `-c` summary or a raw log, several files
   united) into a systemd drop-in that narrows one unit's `SystemCallFilter` to the calls actually
   seen, defaulting to `SystemCallErrorNumber=EPERM` so a missed call fails loudly on a canary host

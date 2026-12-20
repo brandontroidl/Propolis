@@ -1,9 +1,11 @@
 {% extends "base.html" %}
+{% import "macros.html" as m %}
 {% block title %}Sign in - Propolis{% endblock %}
 {% block topnav %}{% endblock %}
 {% block content %}
 <div class="login-shell">
   <div class="login-card">
+    {{ m.brand_mark("login-mark") }}
     <h1>Propolis</h1>
     {% if error %}<p class="login-error">{{ error }}</p>{% endif %}
     <form method="post" action="/login">

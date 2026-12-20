@@ -6,7 +6,8 @@
 
 - **New mark** - a honeycomb cell holding a bee, drawn as a single flat SVG in the console's amber
   and brown palette; it replaces the shield favicon (inline `data:` URI, so no new route or CSP
-  change) and is kept at `docs/assets/logo.svg`.
+  change) and is kept at `docs/assets/logo.svg`. The same mark now sits beside the wordmark in the console
+  navigation and above the sign-in form, from one shared `brand_mark` macro.
 
 ### Fixed
 

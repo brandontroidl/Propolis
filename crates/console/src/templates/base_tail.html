@@ -1,6 +1,7 @@
+{% import "macros.html" as m %}
 {% block topnav %}
 <div class="topnav">
-<a class="wordmark" href="/">Propolis</a>
+<a class="wordmark" href="/">{{ m.brand_mark("mark") }}Propolis</a>
 {% block nav %}
 <nav aria-label="Console sections">
 <a href="/"{% if active_nav == "dashboard" %} class="active" aria-current="page"{% endif %}>Dashboard</a>

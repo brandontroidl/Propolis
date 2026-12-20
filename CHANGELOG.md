@@ -7,7 +7,9 @@
 - **New mark** - a honeycomb cell holding a bee, drawn as a single flat SVG in the console's amber
   and brown palette; it replaces the shield favicon (inline `data:` URI, so no new route or CSP
   change) and is kept at `docs/assets/logo.svg`. The same mark now sits beside the wordmark in the console
-  navigation and above the sign-in form, from one shared `brand_mark` macro.
+  navigation and above the sign-in form, from one shared `brand_mark` macro. The navigation no longer wraps the Review badge or overflows
+  sideways between 641 and 960 px: links stay on one line, the quick-search field shrinks, and the
+  uptime readout and search field drop out as the window narrows.
 
 ### Fixed
 

@@ -193,10 +193,11 @@ details[open] > summary::before { transform: rotate(90deg); }
   padding: 0.3rem 0.6rem;
   border-radius: var(--radius-sm);
   border-bottom: 2px solid transparent;
+  white-space: nowrap;
 }
 .topnav nav a:hover { color: var(--text); text-decoration: none; background: var(--surface-raised); }
 .topnav nav a.active { color: var(--text); background: var(--surface-raised); border-bottom-color: var(--link); }
-.topnav .right { margin-left: auto; display: flex; align-items: center; gap: 1rem; }
+.topnav .right { margin-left: auto; display: flex; align-items: center; gap: 1rem; white-space: nowrap; }
 /* Utility links (logout, uptime, version) are chrome, not attention - never the warm accent. */
 .topnav .right a { color: var(--text-muted); }
 .topnav .right a:hover { color: var(--text); }
@@ -207,6 +208,8 @@ details[open] > summary::before { transform: rotate(90deg); }
   vertical-align: 1px;
 }
 .nav-meta { font-size: 0.72rem; }
+@media (min-width: 641px) and (max-width: 960px) { .nav-meta { display: none; } }
+@media (min-width: 641px) and (max-width: 820px) { .nav-search { display: none; } .topnav { flex-wrap: wrap; row-gap: 0.4rem; } }
 .nav-search input[type="text"] {
   background: var(--bg);
   border: 1px solid var(--border);
@@ -214,7 +217,7 @@ details[open] > summary::before { transform: rotate(90deg); }
   border-radius: var(--radius-sm);
   padding: 0.35rem 0.65rem;
   font-size: 0.78rem;
-  width: 170px;
+  width: clamp(90px, 11vw, 170px);
 }
 .nav-search input[type="text"]:focus { border-color: var(--border-bright); outline: none; }
 .nav-search input[type="text"]::placeholder { color: var(--text-faint); }

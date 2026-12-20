@@ -520,9 +520,10 @@ cat "$d/psql_out"
             .env(
                 "PROPOLIS_CC_SPOOL_DIRS",
                 format!(
-                    "{} {}",
+                    "{} {} {}",
                     self.p("spool/m1").display(),
-                    self.p("spool/m2").display()
+                    self.p("spool/m2").display(),
+                    self.p("spool/fetched").display()
                 ),
             );
         for (k, v) in env {
@@ -5005,6 +5006,20 @@ fn spool_mounts_are_checked_for_the_flags_that_keep_captured_bytes_inert() {
     assert_eq!(hit.len(), 1);
     let msg = hit[0]["message"].as_str().unwrap();
     assert!(msg.contains("m2") && msg.contains("without nodev"), "{msg}");
+    // The fix line sizes the mount like install.sh does: the fetcher's directory needs 1 GB.
+    let fix = hit[0]["fix"].as_str().unwrap();
+    assert!(fix.contains("size=256M"), "{fix}");
+
+    // The fetcher's directory is sized for its 1 GB budget, not the 256M of the others.
+    std::fs::create_dir_all(fx.p("spool/fetched")).unwrap();
+    fx.write("state/mount_opts/fetched", "rw,relatime\n");
+    let found = fx.json()["findings"].as_array().unwrap().clone();
+    let fetched = found
+        .iter()
+        .find(|f| f["id"] == "spool-mount" && f["message"].as_str().unwrap().contains("fetched"))
+        .expect("a finding for the fetched directory");
+    assert!(fetched["fix"].as_str().unwrap().contains("size=1200M"));
+    std::fs::remove_dir_all(fx.p("spool/fetched")).unwrap();
 
     // A flag that only appears inside another option is not the flag.
     fx.write("state/mount_opts/m2", "rw,nosuid,nodev,noexec_x,relatime\n");

@@ -1657,6 +1657,14 @@ check_clock() {
 # is really in effect is only knowable here. Only directories that exist are checked, so a
 # collector or a host without the fetcher is not told about mounts it does not have.
 SPOOL_DIRS_DEFAULT="/var/spool/propolis/catchall /var/spool/propolis/ssh /var/spool/propolis/adb /var/spool/propolis/ftp /var/spool/propolis/telnet /var/spool/propolis/tftp /var/spool/propolis/mqtt /var/spool/propolis/fetched /var/lib/propolis/spool"
+# The malware fetcher's own byte budget is 1 GB (FETCH_SPOOL_GLOBAL_BUDGET), so a smaller mount
+# runs out of space before the daemon can report a clean error; install.sh sizes it the same way.
+spool_mount_size() {
+    case "$1" in
+        */fetched) printf '1200M' ;;
+        *) printf '256M' ;;
+    esac
+}
 check_spool_mounts() {
     local d opts flag lacking present=() bad=0 unread=0
     for d in ${PROPOLIS_CC_SPOOL_DIRS:-$SPOOL_DIRS_DEFAULT}; do
@@ -1683,7 +1691,7 @@ check_spool_mounts() {
         if [ -n "$lacking" ]; then
             bad=$((bad + 1))
             finding warn "spool-mounts" "spool-mount:$d" "$d is on a mount without $lacking: a captured file stored there is one chmod from being executable, and the never-execute guarantee then rests on the daemon alone" \
-                "add 'tmpfs $d tmpfs noexec,nosuid,nodev,size=256M 0 0' (or a dedicated partition with those options) to /etc/fstab, run sudo mount -a, then confirm with: findmnt $(q "$d")" manual
+                "add 'tmpfs $d tmpfs noexec,nosuid,nodev,size=$(spool_mount_size "$d") 0 0' (or a dedicated partition with those options; tmpfs does not survive a reboot) to /etc/fstab, run sudo mount -a, then confirm with: findmnt $(q "$d")" manual
         fi
     done
     if [ "$bad" -gt 0 ]; then

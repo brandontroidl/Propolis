@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Propolis console{% endblock %}</title>
 <meta name="csrf-token" content="{{ csrf_token|default('') }}">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 L4 6 L4 12 Q4 18 12 22 Q20 18 20 12 L20 6 Z' fill='%23e0a43f'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CclipPath id='b'%3E%3Cellipse cx='32' cy='36.5' rx='9.5' ry='14'/%3E%3C/clipPath%3E%3C/defs%3E%3Cpath d='M32 4 56 18v28L32 60 8 46V18Z' fill='%23e0a43f' stroke='%23e0a43f' stroke-width='4' stroke-linejoin='round'/%3E%3Cellipse cx='19.5' cy='26' rx='10.5' ry='5.5' transform='rotate%28-32 19.5 26%29' fill='%23f5efe3'/%3E%3Cellipse cx='44.5' cy='26' rx='10.5' ry='5.5' transform='rotate%2832 44.5 26%29' fill='%23f5efe3'/%3E%3Cpath d='M28.5 17.5 25 12.5M35.5 17.5 39 12.5' stroke='%231a1613' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M29 50 32 55.5 35 50Z' fill='%231a1613'/%3E%3Cellipse cx='32' cy='36.5' rx='9.5' ry='14' fill='%231a1613' stroke='%23e0a43f' stroke-width='1.6'/%3E%3Cg clip-path='url%28%23b%29' fill='%23e0a43f'%3E%3Crect x='20' y='34' width='24' height='3.4'/%3E%3Crect x='20' y='41.5' width='24' height='3.4'/%3E%3C/g%3E%3Ccircle cx='32' cy='22' r='5.2' fill='%231a1613' stroke='%23e0a43f' stroke-width='1.6'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/assets/console.css">
 {# The Content-Security-Policy allows no inline style or script: htmx must not inject its indicator
    style element (the rule lives in console.css) and never needs eval. #}

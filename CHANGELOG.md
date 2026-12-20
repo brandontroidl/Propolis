@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- **New mark** - a honeycomb cell holding a bee, drawn as a single flat SVG in the console's amber
+  and brown palette; it replaces the shield favicon (inline `data:` URI, so no new route or CSP
+  change) and is kept at `docs/assets/logo.svg`.
+
 ### Fixed
 
 - **Spool mount lines keep the directory's owner and mode** - a fresh tmpfs is `root:root` mode

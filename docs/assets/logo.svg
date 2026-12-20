@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs><clipPath id="b"><ellipse cx="32" cy="36.5" rx="9.5" ry="14"/></clipPath></defs>
+<path d="M32 4 56 18v28L32 60 8 46V18Z" fill="#e0a43f" stroke="#e0a43f" stroke-width="4" stroke-linejoin="round"/>
+<ellipse cx="19.5" cy="26" rx="10.5" ry="5.5" transform="rotate(-32 19.5 26)" fill="#f5efe3"/>
+<ellipse cx="44.5" cy="26" rx="10.5" ry="5.5" transform="rotate(32 44.5 26)" fill="#f5efe3"/>
+<path d="M28.5 17.5 25 12.5M35.5 17.5 39 12.5" stroke="#1a1613" stroke-width="1.8" stroke-linecap="round"/>
+<path d="M29 50 32 55.5 35 50Z" fill="#1a1613"/>
+<ellipse cx="32" cy="36.5" rx="9.5" ry="14" fill="#1a1613" stroke="#e0a43f" stroke-width="1.6"/>
+<g clip-path="url(#b)" fill="#e0a43f"><rect x="20" y="34" width="24" height="3.4"/><rect x="20" y="41.5" width="24" height="3.4"/></g>
+<circle cx="32" cy="22" r="5.2" fill="#1a1613" stroke="#e0a43f" stroke-width="1.6"/>
+</svg>

@@ -5009,6 +5009,16 @@ fn spool_mounts_are_checked_for_the_flags_that_keep_captured_bytes_inert() {
     // The fix line sizes the mount like install.sh does: the fetcher's directory needs 1 GB.
     let fix = hit[0]["fix"].as_str().unwrap();
     assert!(fix.contains("size=256M"), "{fix}");
+    // A fresh tmpfs is root:root 1777, which would replace the owner provisioning gave the
+    // directory, so the hint carries the directory's own mode and numeric owner (the kernel takes
+    // no names). The seam directories are created 0755 and owned by the test user.
+    let (mode, uid, gid) = {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(fx.p("spool/m2")).unwrap();
+        (m.mode() & 0o7777, m.uid(), m.gid())
+    };
+    let wanted = format!("mode={mode:o},uid={uid},gid={gid},size=256M");
+    assert!(fix.contains(&wanted), "{wanted} not in {fix}");
 
     // The fetcher's directory is sized for its 1 GB budget, not the 256M of the others.
     std::fs::create_dir_all(fx.p("spool/fetched")).unwrap();

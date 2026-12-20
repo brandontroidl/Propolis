@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Spool mount lines keep the directory's owner and mode** - a fresh tmpfs is `root:root` mode
+  1777, which replaced the `0750` owner `provision.sh` gave each spool directory (sensor unable to
+  write, or every local user able to). The fstab lines printed by `install.sh` and the
+  `spool-mount` fix hint in `config-check.sh` now carry `mode=`, `uid=` and `gid=` (numeric, as the
+  kernel requires) (`deploy/install.sh#spool_fstab_line`, `deploy/config-check.sh#check_spool_mounts`).
+
 ### Added
 
 - **DNSBL zone and STIX 2.1 feed formats** - every feed is also published as `.dnsbl` (a zone to

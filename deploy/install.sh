@@ -109,20 +109,25 @@ fi
 run_provision() { DRY_RUN="$DRY_RUN" PROPOLIS_ROLE="$ROLE" "$SCRIPT_DIR/provision.sh"; }
 run_provision
 
+# tmpfs mounts root:root mode 1777 unless told otherwise, which would replace the 0750 owner
+# provision.sh gave each directory and leave a sensor unable to write (or everyone able to). The
+# kernel takes numeric uid=/gid= only, so resolve them here; under --dry-run the account may not
+# exist yet, so the name is shown for the operator to resolve.
+spool_fstab_line() {
+    local dir="$1" owner="$2" size="$3" uid gid
+    uid="$(id -u "$owner" 2>/dev/null || printf '<uid of %s>' "$owner")"
+    gid="$(id -g "$owner" 2>/dev/null || printf '<gid of %s>' "$owner")"
+    printf '        tmpfs %-34s tmpfs noexec,nosuid,nodev,mode=0750,uid=%s,gid=%s,size=%s 0 0\n' "$dir" "$uid" "$gid" "$size"
+}
+printf '%s\n' '    NOT DONE BY THIS SCRIPT - back each spool directory with a noexec,nosuid,nodev mount before' \
+    '    production use, e.g. in /etc/fstab (mode/uid/gid keep the owner provisioning gave the directory):' ''
+for sensor in catchall ssh adb ftp telnet tftp mqtt; do
+    spool_fstab_line "/var/spool/propolis/$sensor" "propolis-$sensor" 256M
+done
+spool_fstab_line /var/spool/propolis/fetched propolis 1200M
+spool_fstab_line /var/lib/propolis/spool propolis 256M
+echo
 cat <<'EOF'
-    NOT DONE BY THIS SCRIPT - back each spool directory with a noexec,nosuid,nodev mount before
-    production use, e.g. in /etc/fstab:
-
-        tmpfs /var/spool/propolis/catchall tmpfs noexec,nosuid,nodev,size=256M 0 0
-        tmpfs /var/spool/propolis/ssh      tmpfs noexec,nosuid,nodev,size=256M 0 0
-        tmpfs /var/spool/propolis/adb      tmpfs noexec,nosuid,nodev,size=256M 0 0
-        tmpfs /var/spool/propolis/ftp      tmpfs noexec,nosuid,nodev,size=256M 0 0
-        tmpfs /var/spool/propolis/telnet   tmpfs noexec,nosuid,nodev,size=256M 0 0
-        tmpfs /var/spool/propolis/tftp     tmpfs noexec,nosuid,nodev,size=256M 0 0
-        tmpfs /var/spool/propolis/mqtt     tmpfs noexec,nosuid,nodev,size=256M 0 0
-        tmpfs /var/spool/propolis/fetched  tmpfs noexec,nosuid,nodev,size=1200M 0 0
-        tmpfs /var/lib/propolis/spool      tmpfs noexec,nosuid,nodev,size=256M 0 0
-
     Size each mount for the expected upload/sample volume; a dedicated backing partition works
     identically (replace the tmpfs line with the partition's device and fstype). Run `mount -a`
     after editing fstab, then confirm with `findmnt <path>` that noexec,nosuid,nodev are actually

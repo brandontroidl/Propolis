@@ -50,7 +50,13 @@ Open <http://127.0.0.1:8080/> and log in.
 
 - **Live logs** streams the daemon's own log, so you can watch intake pick the event up.
 - **Attackers** lists the scored address.
+
+  ![The attackers list, with demo data](../assets/screenshots/console-attackers.png)
+
 - The address's page shows the login, the commands, and the session they belong to.
+
+  ![An address detail page, with demo data](../assets/screenshots/console-detail.png)
+
 - **Review** shows the address once it reaches a tier, waiting for a decision.
 
 ## Capture a file

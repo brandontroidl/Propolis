@@ -11,6 +11,14 @@
   sideways between 641 and 960 px: links stay on one line, the quick-search field shrinks, and the
   uptime readout and search field drop out as the window narrows.
 
+### Documentation
+
+- The README and docs index carry the logo; the console tour and first-capture pages show the
+  console; Mermaid diagrams now cover the overview (README), outbound paths
+  (`docs/security/outbound-controls.md`) and install roles (`docs/operations/installation.md`), and
+  the split-deployment runbook has a Mermaid topology and a GeoJSON map of the five-site layout.
+  Images live in `docs/assets/` and use demo data from RFC 5737 ranges.
+
 ### Fixed
 
 - **Spool mount lines keep the directory's owner and mode** - a fresh tmpfs is `root:root` mode

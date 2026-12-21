@@ -20,16 +20,18 @@ still applies to the control plane except where this page says otherwise.
 
 ## How it fits together
 
-```text
-collector host                                  control plane host
---------------                                  ------------------
-sensor-*  ->  /var/log/propolis/<sensor>/...
-                    |
-                 shipper  ---- TCP, mutual TLS ---->  gateway
-                                                         |
-                               /var/spool/propolis/gateway/<collector-id>/events.jsonl
-                                                         |
-                               propolis (intake, review, feed, console)  ->  PostgreSQL
+```mermaid
+flowchart LR
+  subgraph C["Collector host"]
+    SN["sensor-*"] --> LG["/var/log/propolis/SENSOR/..."]
+    LG --> SH[shipper]
+  end
+  SH ==>|"TCP, mutual TLS"| GW
+  subgraph CP["Control plane host"]
+    GW[gateway] --> SP["/var/spool/propolis/gateway/COLLECTOR-ID/events.jsonl"]
+    SP --> PR["propolis<br/>intake, review, feed, console"]
+    PR --> DB[(PostgreSQL)]
+  end
 ```
 
 - The **shipper** tails the sensor logs it is given, batches up to 15 lines, and sends each batch
@@ -101,6 +103,37 @@ Several parts of the split are not finished. Read this before building anything.
   collector is refused ([environment variables](../reference/environment-variables.md)).
 
 Further limits that matter day to day are under [Known limitations](#known-limitations).
+
+## An example: five sites
+
+One control plane and four collectors, the layout this runbook assumes. Each collector dials out
+to the gateway over mutual TLS, so the control plane accepts collector traffic on the gateway's
+port only.
+
+```geojson
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-118.2437, 34.0522]},
+     "properties": {"title": "Los Angeles", "description": "Control plane: gateway, PostgreSQL, console, feed", "marker-color": "#e0a43f", "marker-symbol": "star"}},
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-96.7970, 32.7767]},
+     "properties": {"title": "Dallas", "description": "Collector: sensors and shipper", "marker-color": "#8a6d3b"}},
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-74.0060, 40.7128]},
+     "properties": {"title": "New York", "description": "Collector: sensors and shipper", "marker-color": "#8a6d3b"}},
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-80.1918, 25.7617]},
+     "properties": {"title": "Miami", "description": "Collector: sensors and shipper", "marker-color": "#8a6d3b"}},
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-46.6333, -23.5505]},
+     "properties": {"title": "S\u00e3o Paulo", "description": "Collector: sensors and shipper", "marker-color": "#8a6d3b"}},
+    {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[-96.7970, 32.7767], [-118.2437, 34.0522]]}, "properties": {"stroke": "#e0a43f", "stroke-width": 2}},
+    {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[-74.0060, 40.7128], [-118.2437, 34.0522]]}, "properties": {"stroke": "#e0a43f", "stroke-width": 2}},
+    {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[-80.1918, 25.7617], [-118.2437, 34.0522]]}, "properties": {"stroke": "#e0a43f", "stroke-width": 2}},
+    {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[-46.6333, -23.5505], [-118.2437, 34.0522]]}, "properties": {"stroke": "#e0a43f", "stroke-width": 2}}
+  ]
+}
+```
+
+The collector ids are the names you give `provision-certs` (`sao-paulo`, `dallas`, `new-york`,
+`miami`); see [step 2](#2-create-the-certificates).
 
 ## 1. Build and install the binaries
 

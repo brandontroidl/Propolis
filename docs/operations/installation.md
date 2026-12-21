@@ -41,6 +41,16 @@ toolchain (`1.96.1`, `rust-toolchain.toml`); see
 sudo ./deploy/install.sh [--role single|control-plane|collector] [--dry-run]
 ```
 
+Pick the role from how many hosts you run:
+
+```mermaid
+flowchart TD
+  Q{"How many hosts?"} -->|one| SG["--role single<br/>sensors, daemon, PostgreSQL, console"]
+  Q -->|several| CP["--role control-plane on one host<br/>gateway, daemon, PostgreSQL, console, feed"]
+  Q -->|several| CO["--role collector on every other host<br/>sensors and shipper only"]
+  CO ==>|"mutual TLS"| CP
+```
+
 `install.sh` uses `set -euo pipefail` and is idempotent and self-correcting: it
 routes every mutating command through a `run()` wrapper (so real and dry-run
 modes cannot drift, `deploy/install.sh#run`) and delegates user and directory

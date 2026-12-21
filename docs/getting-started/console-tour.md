@@ -18,6 +18,8 @@ is for.
 
 ## Logging in
 
+![The sign-in page, with demo data](../assets/screenshots/console-login.png)
+
 One shared password, from `PROPOLIS_CONSOLE_PASSWORD`. A successful login sets a signed
 session cookie good for 24 hours; sessions live in memory and end when the daemon
 restarts unless you set `PROPOLIS_CONSOLE_SESSION_SECRET`. Five failed attempts from one
@@ -25,6 +27,8 @@ address in a minute blocks that address for the rest of the minute. Every page e
 login, the health probes, metrics and the font files needs a session.
 
 ## Dashboard
+
+![The dashboard, with demo data](../assets/screenshots/console-dashboard.png)
 
 The front page: scored addresses, pending reviews and approvals today; events in the
 last hour and the last 24 hours with the age of the newest event as a pipeline-health
@@ -40,6 +44,8 @@ the panels that are showing placeholders. A zero on the dashboard with no banner
 real zero.
 
 ## Review
+
+![The review queue, with demo data](../assets/screenshots/console-review.png)
 
 Addresses that have earned a tier and are waiting for a decision. A pending entry stays
 until you decide it, the address is delisted, or your allowlist or delist covers it: a later
@@ -84,6 +90,8 @@ score can be rebuilt from it.
 
 ## Attackers
 
+![The attackers list, with demo data](../assets/screenshots/console-attackers.png)
+
 Every scored address, sorted from the "Sort by" bar by score, events, first seen or last
 seen (choose the active key again to reverse it), 500 at a time with Load more below for
 the next 500, like every long list in the console. Each load resumes from the last address
@@ -97,6 +105,8 @@ address can show 100.0 while an aggressive one shows 99.9. A note above the tabl
 the thresholds; their owner is [scoring and feed](../reference/scoring-and-feed.md#tier).
 
 ## Address detail
+
+![An address detail page, with demo data](../assets/screenshots/console-detail.png)
 
 One address: score and tier, the gates it has passed, when it last earned each tier
 ("Earned aggressive tier", "Earned standard tier", the times the feed and vendor reporting run

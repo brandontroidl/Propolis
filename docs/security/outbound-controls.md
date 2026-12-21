@@ -19,6 +19,31 @@ crate for vendor reporting and by the malware fetcher. The accurate statement ha
 parts: attacker-facing sensors carry no HTTP client in their dependency closure, and
 every daemon-level outbound path is opt-in and defaults off.
 
+```mermaid
+flowchart LR
+  subgraph S["Sensors: send nothing"]
+    SN["15 sensors + catch-all"]
+  end
+  subgraph D["Daemon: five opt-in paths, all off by default"]
+    VT["1 VirusTotal lookups"]
+    VS["2 Vendor reports"]
+    MF["3 Malware fetcher"]
+    RD["4 Console reverse DNS"]
+    NT["5 ntfy alerts"]
+  end
+  subgraph X["Outside the daemon"]
+    SH["6 Shipper to gateway<br/>split deployment only"]
+    FP["7 Feed publication<br/>operator cron"]
+  end
+  VT --> VTD[("virustotal.com")]
+  VS --> VD[("AbuseIPDB, DShield, OTX")]
+  MF --> AU[("URLs from attacker input,<br/>forbidden-target guard applies")]
+  RD --> DNS[("DNS resolver")]
+  NT --> NTD[("ntfy topic you chose")]
+  SH --> GW[("your own gateway, mutual TLS")]
+  FP --> GH[("public blocklist repo")]
+```
+
 ## Sensors carry no HTTP client
 
 No sensor crate names an HTTP client crate in its manifest. Two tests hold that:

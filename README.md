@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" width="120" alt="Propolis: a bee inside a honeycomb cell">
+</p>
+
 # Propolis
 
 Propolis is a self-hosted honeypot for collecting and reviewing hostile network traffic.
@@ -12,6 +16,22 @@ feeds; they too are published only once approved, unless you opt in to publishin
 automatically. Captured payloads are stored for analysis but are never executed.
 
 ## How it works
+
+```mermaid
+flowchart LR
+  A[Attackers] --> S["Sensors<br/>15 services + catch-all"]
+  S --> L[("Event logs<br/>append-only")]
+  L --> I[Intake]
+  I --> DB[("Hash-chained ledger<br/>PostgreSQL")]
+  DB --> SC["Scoring<br/>per source IP"]
+  SC --> RQ{{"Review queue<br/>operator decides"}}
+  RQ -->|approved| F["Blocklist feed<br/>11 formats"]
+  RQ -.->|approved, off until configured| V["Vendor reports<br/>AbuseIPDB, DShield, OTX"]
+  S --> Q["Quarantine spool<br/>mounted noexec"]
+  Q -.->|optional| VT[VirusTotal lookup]
+  F -.->|cron job you install| R[Public blocklist repo]
+```
+
 
 Each sensor is its own hardened systemd service running as its own user. Sensors accept
 connections, impersonate the real service closely enough to keep an attacker talking, and
@@ -38,6 +58,14 @@ reverse DNS in the console, and push alerts. A split deployment adds the collect
 connection to your own gateway, and publishing the feed to a public repository is a
 cron job you install. [Outbound controls](docs/security/outbound-controls.md) lists
 each path and what it sends.
+
+## The console
+
+![The Propolis console dashboard, showing demo data from documentation address ranges](docs/assets/screenshots/console-dashboard.png)
+
+The screenshots in these docs use generated demo data from the reserved documentation address
+ranges (RFC 5737), not real traffic. The [console tour](docs/getting-started/console-tour.md)
+walks through each screen.
 
 ## Building and trying it
 

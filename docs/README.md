@@ -7,6 +7,10 @@ applies-to: 1.0.0 (tag v1.0.0)
 last-verified: 2026-09-05
 -->
 
+<p align="center">
+  <img src="assets/logo.svg" width="96" alt="Propolis: a bee inside a honeycomb cell">
+</p>
+
 # Propolis documentation
 
 Start with the [README](../README.md) if you have not read it. This page is the index

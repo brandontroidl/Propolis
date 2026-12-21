@@ -14,6 +14,7 @@ Images used by the README and the docs.
 | File | What it is |
 |---|---|
 | `logo.svg` | The mark: a bee inside a honeycomb cell, flat, in the console palette. Source of truth for the console favicon and navigation mark (`crates/console/src/templates/macros.html#brand_mark`) |
+| `logo-lockup-dark.svg`, `logo-lockup-light.svg` | The mark beside the PROPOLIS wordmark, set in Hanken Grotesk (SIL OFL; licence in `crates/console/src/fonts/OFL-HankenGrotesk.txt`) at weight 640 with 0.22 em tracking and converted to outlines so it renders without the font. Dark-text and light-text variants for the README's light and dark themes |
 | `logo-glow.png` | The glowing hexagon version on black, 640 px, for dark backgrounds |
 | `logo-flat.png` | The small flat version of the same hexagon bee |
 | `social-preview.png` | 1280 by 640 image for the repository's social preview; upload it under Settings, Social preview |

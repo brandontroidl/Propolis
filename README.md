@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="docs/assets/logo.svg" width="120" alt="Propolis: a bee inside a honeycomb cell">
-</p>
-
-# Propolis
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-lockup-dark.svg">
+    <img src="docs/assets/logo-lockup-light.svg" alt="Propolis" height="72">
+  </picture>
+</h1>
 
 Propolis is a self-hosted honeypot for collecting and reviewing hostile network traffic.
 It includes native sensors for SSH, Telnet, HTTP, FTP, SMTP, TFTP, MQTT, Redis, ADB, DNS,

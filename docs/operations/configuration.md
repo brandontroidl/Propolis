@@ -135,7 +135,7 @@ What the allowlist covers: the same list (`PROPOLIS_FEED_ALLOWLIST`, the file, a
   withdraws one that is already Pending (the journal records each withdrawal with the reason
   `allowlisted`), and the submission runner refuses a listed address even if it was queued
   and approved before the list covered it. An Approved entry stays in the queue but is never
-  sent to AbuseIPDB, DShield or OTX. A withdrawn entry is deleted rather than rejected, so it
+  sent to AbuseIPDB, DShield, OTX or Spamhaus. A withdrawn entry is deleted rather than rejected, so it
   is queued again if you later remove the address from the list.
 
 It does not change scoring: a listed address is still scored, and the console still shows its

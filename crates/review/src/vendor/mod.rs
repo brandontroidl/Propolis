@@ -8,6 +8,7 @@
 pub mod abuseipdb;
 pub mod dshield;
 pub mod otx;
+pub mod spamhaus;
 
 use std::net::IpAddr;
 
@@ -19,6 +20,7 @@ use rust_decimal::Decimal;
 pub use abuseipdb::AbuseIpDb;
 pub use dshield::DShield;
 pub use otx::OtxAdapter;
+pub use spamhaus::Spamhaus;
 
 /// Connect, per-read and whole-request deadlines for an outbound HTTP client. `reqwest::Client::new()`
 /// sets none, so a vendor that accepts the connection and never answers parks the submission loop
@@ -230,6 +232,7 @@ struct CodeSet {
     abuseipdb: &'static str,
     dshield: &'static str,
     otx: &'static str,
+    spamhaus: &'static str,
 }
 
 /// Rows keyed by a known `protocol_label` (the exact lowercase L7 label from
@@ -246,6 +249,7 @@ const PROTOCOL_TABLE: &[(&str, CodeSet)] = &[
             abuseipdb: "22",
             dshield: "ssh",
             otx: "ssh-bruteforce",
+            spamhaus: "attack",
         },
     ),
     (
@@ -254,6 +258,7 @@ const PROTOCOL_TABLE: &[(&str, CodeSet)] = &[
             abuseipdb: "23",
             dshield: "telnet",
             otx: "telnet-bruteforce",
+            spamhaus: "attack",
         },
     ),
     (
@@ -262,6 +267,7 @@ const PROTOCOL_TABLE: &[(&str, CodeSet)] = &[
             abuseipdb: "5",
             dshield: "ftp",
             otx: "ftp-bruteforce",
+            spamhaus: "attack",
         },
     ),
 ];
@@ -277,6 +283,7 @@ const CATEGORY_TABLE: &[(Category, CodeSet)] = &[
             abuseipdb: "14",
             dshield: "scan",
             otx: "portscan",
+            spamhaus: "attack",
         },
     ),
     (
@@ -285,6 +292,7 @@ const CATEGORY_TABLE: &[(Category, CodeSet)] = &[
             abuseipdb: "21",
             dshield: "web",
             otx: "web-attack",
+            spamhaus: "attack",
         },
     ),
     (
@@ -293,6 +301,7 @@ const CATEGORY_TABLE: &[(Category, CodeSet)] = &[
             abuseipdb: "15",
             dshield: "intrusion",
             otx: "intrusion-attempt",
+            spamhaus: "attack",
         },
     ),
 ];
@@ -347,6 +356,12 @@ pub fn build_dshield_categories(protocol_label: Option<&str>, category: Category
 /// OTX tag for `(protocol_label, category)` (e.g. `ssh` -> `["ssh-bruteforce"]`).
 pub fn build_otx_categories(protocol_label: Option<&str>, category: Category) -> Vec<String> {
     vec![resolve(protocol_label, category).otx.to_string()]
+}
+
+/// Spamhaus `threat_type` for `(protocol_label, category)`. The portal's IP codes are `attack`,
+/// `bulletproof` and `spam`, and everything Propolis observes is an attack on this node.
+pub fn build_spamhaus_categories(protocol_label: Option<&str>, category: Category) -> Vec<String> {
+    vec![resolve(protocol_label, category).spamhaus.to_string()]
 }
 
 /// Send `builder` and classify the outcome per the design spec's "Error

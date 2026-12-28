@@ -48,7 +48,7 @@ spool paths by [filesystem paths](../reference/filesystem-paths.md); the 30-day 
 - **There is no content classification of any kind.** No MIME sniffing, thumbnailing, decoding
   or image parsing runs on a captured body anywhere in the console or the review crate; a body
   is bytes plus a digest.
-- **Vendor abuse submissions carry no file and no payload.** AbuseIPDB, DShield and OTX reports
+- **Vendor abuse submissions carry no file and no payload.** AbuseIPDB, DShield, OTX and Spamhaus reports
   are built from the source IP, category codes, an event count, a score and a time window
   (`crates/review/src/submit.rs#build_report`, `crates/review/src/vendor/mod.rs#VendorReport`),
   and only for review-queue entries a human approved (see

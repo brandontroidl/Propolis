@@ -71,7 +71,7 @@ After startup, the daemon spawns each subsystem via `spawn_supervised` under a s
 1. **Intake tailers** - one supervised task per configured sensor log; each runs a poll
    loop (read batch -> append to ledger -> persist cursor -> sleep on idle,
    `poll_interval` default 1000 ms). (`crates/propolis/src/main.rs#run_intake_sensor`)
-2. **Review** - if `review_enabled`: builds the vendor adapters (AbuseIPDB/DShield/OTX)
+2. **Review** - if `review_enabled`: builds the vendor adapters (AbuseIPDB/DShield/OTX/Spamhaus)
    and runs a queue-scan loop (default 60 s) plus a submission loop (default 30 s).
    (`crates/propolis/src/main.rs#build_adapters`, `crates/propolis/src/main.rs#run_queue_scan_loop`,
    `crates/propolis/src/main.rs#run_submission_loop`)

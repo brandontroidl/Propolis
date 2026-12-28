@@ -35,7 +35,7 @@ use log_tailer::LogTailer;
 use review::fetcher::{self, FetchDeps, guard::SystemResolver, http::FetchLimits};
 use review::queue::ReviewQueue;
 use review::submit::SubmissionRunner;
-use review::vendor::{AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, VendorAdapter};
+use review::vendor::{AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, Spamhaus, VendorAdapter};
 use review::volume::VolumeQueue;
 
 /// Path the malware fetcher writes captured samples to - the same `fetched` bucket
@@ -693,6 +693,11 @@ fn build_adapters(
                 vc.api_url.clone(),
             )),
             "otx" => Box::new(OtxAdapter::new(
+                client.clone(),
+                vc.api_key.clone(),
+                vc.api_url.clone(),
+            )),
+            "spamhaus" => Box::new(Spamhaus::new(
                 client.clone(),
                 vc.api_key.clone(),
                 vc.api_url.clone(),

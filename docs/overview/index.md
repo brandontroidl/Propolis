@@ -24,7 +24,7 @@ sets out the boundaries this depends on.
 - **A blocklist.** Two score-based tiers, `aggressive` and `standard`, plus retention
   feeds that list every approved address active within a window. You sync the files to your own
   firewall; nothing is pushed anywhere unless you set that up.
-- **Vendor reports.** Optional submissions to AbuseIPDB, DShield and OTX, off until
+- **Vendor reports.** Optional submissions to AbuseIPDB, DShield, OTX and Spamhaus, off until
   configured.
 
 ## What needs your approval, and what does not

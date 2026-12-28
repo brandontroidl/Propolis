@@ -29,6 +29,12 @@
 
 ### Added
 
+- **Spamhaus Threat Intel Community submitter** - a fourth vendor adapter, off until
+  `PROPOLIS_VENDOR_SPAMHAUS_ENABLED=true` and a key are set. It posts each operator-approved address
+  to the portal's `submissions/add/ip` with threat type `attack` and the report comment as the
+  reason; a `208` (already reported) counts as success. Spamhaus reviews every submission and lists
+  nothing automatically (`crates/review/src/vendor/spamhaus.rs`,
+  `crates/review/src/vendor/mod.rs#build_spamhaus_categories`).
 - **DNSBL zone and STIX 2.1 feed formats** - every feed is also published as `.dnsbl` (a zone to
   load under an origin of your choice, answering `127.0.0.2` for a listed address, with a `TXT`
   naming the tier) and `.stix` (a STIX 2.1 bundle of address indicators with stable UUIDv5 ids and

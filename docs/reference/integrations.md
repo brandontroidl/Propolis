@@ -10,7 +10,7 @@ last-verified: 2026-08-26
 # External integrations reference
 
 The platform's outbound integrations: VirusTotal, the abuse-reporting vendor
-submitters (AbuseIPDB / DShield / OTX), the ops-alert ntfy POST, and offline
+submitters (AbuseIPDB / DShield / OTX / Spamhaus), the ops-alert ntfy POST, and offline
 GeoLite2 enrichment.
 
 > **Egress warning.** Sensors are egress-free by construction (each
@@ -94,6 +94,7 @@ and a vendor enabled with an empty API key is forced disabled, fail-closed
 | AbuseIPDB | `POST /api/v2/report` (form-encoded) | `Key` header | `https://api.abuseipdb.com` |
 | DShield / SANS ISC | `POST /submitapi/` | `X-ISC-Authorization: ISC-HMAC-SHA256 ...` | `https://www.dshield.org` |
 | OTX (AlienVault / LevelBlue) | `POST /api/v1/pulses/create` (JSON) | `X-OTX-API-Key` | `https://otx.alienvault.com` |
+| Spamhaus Threat Intel Community | `POST /portal/api/v1/submissions/add/ip` (JSON) | `Authorization: Bearer <key>` | `https://submit.spamhaus.org` |
 
 - **AbuseIPDB** (`crates/review/src/vendor/abuseipdb.rs#submit`) - a `429` is treated as
   SUCCESS ("duplicate report within per-IP cooldown", verified live).
@@ -137,6 +138,16 @@ and a vendor enabled with an empty API key is forced disabled, fail-closed
   `public: true` (OTX rejects private). `name = "propolis: {ip} ({timestamp})"`,
   one indicator `{indicator: ip, type, description}` where `type` is `"IPv4"`
   or `"IPv6"` by the address family (`crates/review/src/vendor/otx.rs#indicator_type`).
+- **Spamhaus** (`crates/review/src/vendor/spamhaus.rs#submit`) - body `{threat_type, reason,
+  source: {object}}`. The portal's IP codes are `attack`, `bulletproof` and `spam`; every Propolis
+  category is an attack on this node, so the code is always `attack`
+  (`crates/review/src/vendor/mod.rs#build_spamhaus_categories`). `reason` is the report comment, cut
+  to the portal's 3,999-character limit. A `208` (already reported) is a 2xx and so counts as success;
+  `400` (an unusable address) and `401` (a rejected key) are permanent, `5xx` is transient. The
+  portal documents no rate limit. Spamhaus reviews each submission and lists nothing automatically,
+  and never reveals the sources of its data. Submitting grants Spamhaus a perpetual licence to the
+  content (terms cl. 8.1) and the submission is not confidential (cl. 6.3). The contract was read
+  from `submit.spamhaus.org/api` on 2026-12-22 and confirmed with one live submission.
 
 ### Idempotency
 
@@ -198,10 +209,10 @@ The `VendorReport` carries only
 no per-vantage breakdown is ever placed in a report.** The multi-WAN vantage
 data feeds only the internal breadth multiplier (see
 [scoring-and-feed.md](scoring-and-feed.md#breadth-multiplier)) and never leaves
-the system. `[inferred from absence]`: none of the three adapter payload structs
-(`ReportPayload`, `LogEntry`, `PulsePayload`/`Indicator`) has any field that
-could carry a WAN vantage address - confirmed by reading all three
-(`crates/review/src/vendor/abuseipdb.rs#ReportPayload`, `crates/review/src/vendor/dshield.rs#LogEntry`, `crates/review/src/vendor/otx.rs#PulsePayload`, `crates/review/src/vendor/otx.rs#Indicator`).
+the system. `[inferred from absence]`: none of the four adapter payload structs
+(`ReportPayload`, `LogEntry`, `PulsePayload`/`Indicator`, `Payload`) has any field that
+could carry a WAN vantage address - confirmed by reading all four
+(`crates/review/src/vendor/spamhaus.rs#Payload`, `crates/review/src/vendor/abuseipdb.rs#ReportPayload`, `crates/review/src/vendor/dshield.rs#LogEntry`, `crates/review/src/vendor/otx.rs#PulsePayload`, `crates/review/src/vendor/otx.rs#Indicator`).
 
 The report comment is
 `"propolis: {ip} - {N} event(s) across {M} categor{y/ies} since {first_seen}, current score {raw.round_dp(1)}"`,

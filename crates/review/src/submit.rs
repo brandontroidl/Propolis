@@ -121,7 +121,7 @@ use crate::gatekeeper::{self, CooldownBook, GateReason, GateResult, VendorConfig
 use crate::queue::{ReviewError, ReviewQueue};
 use crate::vendor::{
     Sighting, VendorAdapter, VendorError, VendorReport, build_categories, build_dshield_categories,
-    build_otx_categories,
+    build_otx_categories, build_spamhaus_categories,
 };
 
 /// Errors from the submission runner. See the module doc comment's "Error
@@ -676,6 +676,7 @@ fn categories_for_vendor(
     match vendor_name {
         "dshield" => build_dshield_categories(protocol_label, category),
         "otx" => build_otx_categories(protocol_label, category),
+        "spamhaus" => build_spamhaus_categories(protocol_label, category),
         _ => build_categories(protocol_label, category),
     }
 }
@@ -901,6 +902,10 @@ mod tests {
         assert_eq!(
             categories_for_vendor("otx", Some("ssh"), Category::Auth),
             vec!["ssh-bruteforce".to_string()]
+        );
+        assert_eq!(
+            categories_for_vendor("spamhaus", Some("ssh"), Category::Auth),
+            vec!["attack".to_string()]
         );
         assert_eq!(
             categories_for_vendor("abuseipdb", Some("ssh"), Category::Auth),

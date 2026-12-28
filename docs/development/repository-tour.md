@@ -48,7 +48,7 @@ tables, ports, routes, and constants are owned by the
 
 **Data plane:**
 - `intake` - tails sensor NDJSON logs, converts wire events to domain events, appends to the ledger.
-- `review` - review-queue state machine, gatekeeper, vendor adapters (AbuseIPDB/DShield/OTX), VirusTotal scanner, malware fetcher, operator CLI; owns its own migrations (`crates/review/migrations/`).
+- `review` - review-queue state machine, gatekeeper, vendor adapters (AbuseIPDB/DShield/OTX/Spamhaus), VirusTotal scanner, malware fetcher, operator CLI; owns its own migrations (`crates/review/migrations/`).
 - `feed` - blocklist snapshot builder + atomic publish (text/JSON/CSV/CIDR) with checksummed manifest.
 - `fleet` - listener inventory, probe results and the health verdict the console's `/fleet` page shows; owns its own migrations (`crates/fleet/migrations/`).
 - `console` - the operator web console (axum): auth, dashboard, review queue, IP detail, feed status, `/metrics`, `/logs`. See [`architecture/console`](../architecture/console.md).

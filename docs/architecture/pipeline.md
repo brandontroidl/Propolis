@@ -37,7 +37,7 @@ flowchart TD
   FB --> FP[Publisher<br/>atomic, re-validated]
   FP --> FO[(feed output dir)]
   OP -->|approved| VS[Vendor submission<br/>gatekeeper + idempotency]
-  VS -.off until configured.-> V[(AbuseIPDB / DShield / OTX)]
+  VS -.off until configured.-> V[(AbuseIPDB / DShield / OTX / Spamhaus)]
   SP[(quarantine spool)] --> VT[VirusTotal enrichment]
   VT --> SA[(sample_analysis)]
 ```
@@ -217,7 +217,7 @@ cron job you set up; `deploy/blocklist-sync.sh` is the script for it, and
 Reporting an IP to an abuse vendor is gated twice: the IP must be approved in the
 review queue, and the report must pass the gatekeeper.
 
-- **Vendors.** AbuseIPDB, DShield and OTX. A vendor configured with an empty key is
+- **Vendors.** AbuseIPDB, DShield, OTX and Spamhaus. A vendor configured with an empty key is
   disabled rather than tried. DShield's wire contract is marked provisional in the code.
 - **Operator allowlist and delist.** An address on the operator allowlist or the
   operator delist (`PROPOLIS_FEED_DELIST`) is never added to the review queue, a Pending

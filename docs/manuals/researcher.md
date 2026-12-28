@@ -148,7 +148,7 @@ govern research use:
   also list high-volume TCP sources, each one approved as a volume candidate
   unless the operator opted in to listing them automatically
   (`PROPOLIS_FEED_VOLUME_AUTO_PUBLISH=true`, off by default). Enabling any
-  enrichment/reporting egress (VirusTotal, AbuseIPDB/DShield/OTX, ntfy, reverse
+  enrichment/reporting egress (VirusTotal, AbuseIPDB/DShield/OTX/Spamhaus, ntfy, reverse
   DNS) is an operator decision with associated exposure. See
   [`security/outbound-controls`](../security/outbound-controls.md). When you file a
   report, ensure it is accurate and made in good faith.

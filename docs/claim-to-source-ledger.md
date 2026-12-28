@@ -118,7 +118,7 @@ Owners: [security/outbound-controls.md](security/outbound-controls.md),
 | Path | Gate (default OFF) + fail-closed behavior | Source | Status |
 |---|---|---|---|
 | VirusTotal | `PROPOLIS_VT_ENABLED && !vt_api_key.is_empty()`; upload gated by `PROPOLIS_VT_UPLOAD` (default false); per-UTC-day cap. | `crates/propolis/src/config.rs:521-522`; `crates/review/src/virustotal.rs:22,102` | IMPLEMENTED |
-| Vendor abuse submitters (AbuseIPDB/DShield/OTX) | `PROPOLIS_VENDOR_<NAME>_ENABLED` default false; enabled-but-no-key forced disabled; only operator-**Approved** rows submitted. | `crates/review/src/main.rs:149,150-155`; `crates/review/src/submit.rs:6-20` | IMPLEMENTED |
+| Vendor abuse submitters (AbuseIPDB/DShield/OTX/Spamhaus) | `PROPOLIS_VENDOR_<NAME>_ENABLED` default false; enabled-but-no-key forced disabled; only operator-**Approved** rows submitted. | `crates/review/src/main.rs:149,150-155`; `crates/review/src/submit.rs:6-20` | IMPLEMENTED |
 | Malware fetcher | `PROPOLIS_FETCH_ENABLED` default false; daemon spawns only `if config.fetch_enabled`; refuses to run if `own_ips` empty. | `config.rs:527`; `crates/propolis/src/main.rs:794,828-835` | IMPLEMENTED |
 | Console reverse DNS | `PROPOLIS_CONSOLE_RDNS_ENABLED` default disabled; one PTR query, display-only, never a suppression signal. | `crates/console/src/rdns.rs:1-7,34` | IMPLEMENTED |
 | Ops-alert ntfy | `enabled` default false; when enabled, `ntfy_url`+`ntfy_topic` become REQUIRED (fail-closed); body sanitized; 30s per-attempt timeout. | `crates/propolis/src/ops_alert/config.rs:10-15`; `dispatch.rs:4,22` | IMPLEMENTED |

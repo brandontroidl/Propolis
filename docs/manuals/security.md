@@ -50,7 +50,7 @@ The accurate framing: **sensors are egress-free by construction; the platform's 
 enrichment/reporting egress paths are operator-gated and default off.** The workspace is
 **not** egress-free as a whole - `Cargo.lock` contains `reqwest` and `hyper`, used by the
 `review` crate and the malware fetcher. The five outbound paths - VirusTotal, vendor
-abuse submitters (AbuseIPDB/DShield/OTX), console reverse DNS, the malware fetcher, and
+abuse submitters (AbuseIPDB/DShield/OTX/Spamhaus), console reverse DNS, the malware fetcher, and
 ops-alert ntfy - are each opt-in and default off, and several fail closed if their
 credential or topic is missing. GeoLite2 enrichment is **local file reads, not network**.
 The full list, gating flags, and the fail-closed SSRF/forbidden-egress guard on the one

@@ -14,7 +14,7 @@ submitters, the malware fetcher, ops alerts) and blocklist feed generation.
 
 > **Egress note.** Sensors are egress-free by construction. The platform's few
 > enrichment/reporting egress paths are **operator-gated and default off**:
-> VirusTotal, the vendor submitters (AbuseIPDB/DShield/OTX), console
+> VirusTotal, the vendor submitters (AbuseIPDB/DShield/OTX/Spamhaus), console
 > forward-confirmed rDNS, and the ops-alert ntfy POST. GeoLite2 enrichment is
 > local file reads, not network. Enabling any of these sends data off the box - > review [Outbound controls](../security/outbound-controls.md) first. Wire
 > contracts and keys are owned by [Integrations](../reference/integrations.md).
@@ -51,7 +51,7 @@ only when `PROPOLIS_VT_UPLOAD=true`, and upload sends the sample file off the bo
 
 ## Vendor submissions never sent / everything held
 
-Three adapters exist (AbuseIPDB, DShield, OTX) and are always constructed; a
+Four adapters exist (AbuseIPDB, DShield, OTX, Spamhaus) and are always constructed; a
 disabled vendor is held by the gatekeeper, not skipped at construction. A vendor
 `_ENABLED=true` with an empty `_KEY` is force-disabled fail-closed with a warning
 (`load_vendor_config`, `crates/propolis/src/config.rs#load_vendor_config`). If nothing is being reported, walk the

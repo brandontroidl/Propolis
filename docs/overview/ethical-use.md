@@ -55,7 +55,7 @@ have approved when an address changes hands. Publishing those sources with
 no review is possible only by setting `PROPOLIS_FEED_VOLUME_AUTO_PUBLISH=true`, which
 makes you answerable for addresses no person looked at. Enabling any enrichment or
 reporting egress path
-(VirusTotal, AbuseIPDB/DShield/OTX, ntfy alerts, reverse DNS) is an operator
+(VirusTotal, AbuseIPDB/DShield/OTX/Spamhaus, ntfy alerts, reverse DNS) is an operator
 decision with associated exposure - see
 [`../security/outbound-controls.md`](../security/outbound-controls.md). When you file
 an abuse report, ensure it is accurate and made in good faith.

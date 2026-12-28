@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ipnet::IpNet;
 
-use review::vendor::{FullVendorConfig, abuseipdb, dshield, otx};
+use review::vendor::{FullVendorConfig, abuseipdb, dshield, otx, spamhaus};
 
 // ---- defaults ----
 
@@ -544,6 +544,11 @@ pub fn load_config() -> Result<PropolisConfig, ConfigError> {
         env::var("PROPOLIS_VENDOR_OTX_URL").unwrap_or_else(|_| otx::DEFAULT_BASE_URL.to_string());
     let otx = load_vendor_config("otx", otx_key, otx_url)?;
 
+    let spamhaus_key = env::var("PROPOLIS_VENDOR_SPAMHAUS_KEY").unwrap_or_default();
+    let spamhaus_url = env::var("PROPOLIS_VENDOR_SPAMHAUS_URL")
+        .unwrap_or_else(|_| spamhaus::DEFAULT_BASE_URL.to_string());
+    let spamhaus = load_vendor_config("spamhaus", spamhaus_key, spamhaus_url)?;
+
     let feed_enabled = parse_bool_flag("PROPOLIS_FEED_ENABLED", true);
     let feed_output_dir = env::var("PROPOLIS_FEED_OUTPUT_DIR")
         .map(PathBuf::from)
@@ -714,7 +719,7 @@ pub fn load_config() -> Result<PropolisConfig, ConfigError> {
         review_enabled,
         queue_scan_interval: Duration::from_secs(queue_scan_interval_secs),
         submit_poll_interval: Duration::from_secs(submit_poll_interval_secs),
-        vendors: vec![abuseipdb, dshield, otx],
+        vendors: vec![abuseipdb, dshield, otx, spamhaus],
         feed_enabled,
         feed_output_dir,
         geoip_dir,

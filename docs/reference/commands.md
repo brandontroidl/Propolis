@@ -246,7 +246,7 @@ address that is only in the other queue.
 > feeds at the next feed build and reports it to nobody. `review approve <ip>` does not itself send anything, but
 > the submission daemon (`review daemon`, or the review subsystem inside
 > `propolis` when `review_enabled`) picks up Approved entries on its next poll
-> and submits them to the configured abuse vendors (AbuseIPDB / DShield / OTX).
+> and submits them to the configured abuse vendors (AbuseIPDB / DShield / OTX / Spamhaus).
 > These are outbound reports about third parties. They are opt-in and default
 > off; see [`../security/outbound-controls.md`](../security/outbound-controls.md)
 > and [`integrations.md`](integrations.md).

@@ -125,7 +125,7 @@ enabled (their env vars, owned by
 records. Full behavior and guards are owned by
 [outbound controls](../security/outbound-controls.md):
 
-- **Vendor abuse submitters** (AbuseIPDB/DShield/OTX) - only ever send review-queue rows the
+- **Vendor abuse submitters** (AbuseIPDB/DShield/OTX/Spamhaus) - only ever send review-queue rows the
   operator **Approved**; each submission is one `vendor_submission` row with a unique
   idempotency key and the recorded vendor response. That table is the authoritative record of
   what IPs were reported outward.

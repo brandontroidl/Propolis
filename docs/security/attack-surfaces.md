@@ -321,7 +321,7 @@ treat it as data, never as instructions, the same as any captured payload.
 ## Enrichment and reporting egress
 
 Five platform-level outbound paths - VirusTotal, vendor abuse submitters
-(AbuseIPDB / DShield / OTX), console forward-confirmed rDNS, offline GeoLite2 (local file
+(AbuseIPDB / DShield / OTX / Spamhaus), console forward-confirmed rDNS, offline GeoLite2 (local file
 reads, **not** network), and ops-alert ntfy. **Every one is opt-in and defaults off**;
 several fail closed if their credential or topic is missing, and vendor submission only
 ever sends operator-**approved** review-queue rows. Full list, gating flags, and the

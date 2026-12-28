@@ -98,7 +98,7 @@ All off until configured:
   opt-in.
 - Fetching a dropper from a URL an attacker pasted into a fake shell, behind an SSRF
   guard, into the same quarantine spool.
-- Abuse reports to AbuseIPDB, DShield and OTX.
+- Abuse reports to AbuseIPDB, DShield, OTX and Spamhaus.
 - Forward-confirmed reverse DNS on the IP page, display only.
 - Push alerts over ntfy when the node degrades.
 - Offline GeoLite2 geo and ASN lookup from local files, used for display and for

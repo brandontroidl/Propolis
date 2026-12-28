@@ -34,7 +34,7 @@ The following subsystems are implemented and carry substantial test suites
 
 - **Core scoring** - hash-chained event ledger, decayed scoring, eligibility gates.
 - **Intake** - rotation-aware NDJSON tailer with a durable cursor.
-- **Review/reporting** - approval gate plus AbuseIPDB/DShield/OTX vendor adapters.
+- **Review/reporting** - approval gate plus AbuseIPDB/DShield/OTX/Spamhaus vendor adapters.
 - **Feed** - two-tier export, ASN suppression, fail-closed publisher.
 - **Console** - axum + minijinja + HTMX, the V12 theme system and evidence drawer,
   offline MaxMind enrichment, self-hosted fonts.

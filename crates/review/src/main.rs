@@ -39,7 +39,7 @@ use sqlx::PgPool;
 use review::cli::{self, Cli, Command};
 use review::queue::ReviewQueue;
 use review::submit::SubmissionRunner;
-use review::vendor::{AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, VendorAdapter};
+use review::vendor::{AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, Spamhaus, VendorAdapter};
 use review::volume::VolumeQueue;
 
 const ENV_DATABASE_URL: &str = "DATABASE_URL";
@@ -266,11 +266,16 @@ fn load_config_from_env() -> Result<Config, ConfigError> {
         .unwrap_or_else(|_| review::vendor::otx::DEFAULT_BASE_URL.to_string());
     let otx = load_vendor_config("otx", otx_key, otx_url)?;
 
+    let spamhaus_key = env::var("PROPOLIS_VENDOR_SPAMHAUS_KEY").unwrap_or_default();
+    let spamhaus_url = env::var("PROPOLIS_VENDOR_SPAMHAUS_URL")
+        .unwrap_or_else(|_| review::vendor::spamhaus::DEFAULT_BASE_URL.to_string());
+    let spamhaus = load_vendor_config("spamhaus", spamhaus_key, spamhaus_url)?;
+
     Ok(Config {
         database_url,
         queue_scan_interval: Duration::from_secs(queue_scan_interval_secs),
         submit_poll_interval: Duration::from_secs(submit_poll_interval_secs),
-        vendors: vec![abuseipdb, dshield, otx],
+        vendors: vec![abuseipdb, dshield, otx, spamhaus],
         allowlist: Arc::new(load_allowlist_from_env()?),
         delist: Arc::new(load_delist_from_env()?),
     })
@@ -355,6 +360,11 @@ fn build_adapters(
                 vc.api_url.clone(),
             )),
             "otx" => Box::new(OtxAdapter::new(
+                client.clone(),
+                vc.api_key.clone(),
+                vc.api_url.clone(),
+            )),
+            "spamhaus" => Box::new(Spamhaus::new(
                 client.clone(),
                 vc.api_key.clone(),
                 vc.api_url.clone(),
@@ -672,12 +682,23 @@ mod tests {
                 score_floor: None,
                 category_filter: None,
             },
+            FullVendorConfig {
+                name: "spamhaus".to_string(),
+                enabled: false,
+                api_key: String::new(),
+                api_url: "http://127.0.0.1:1".to_string(),
+                cooldown_hours: 24,
+                rate_limit: 100,
+                rate_window_hours: 1,
+                score_floor: None,
+                category_filter: None,
+            },
         ];
         let (adapters, gate_configs) = build_adapters(&vendors, reqwest::Client::new());
-        assert_eq!(adapters.len(), 3);
-        assert_eq!(gate_configs.len(), 3);
+        assert_eq!(adapters.len(), 4);
+        assert_eq!(gate_configs.len(), 4);
         let names: Vec<&str> = adapters.iter().map(|a| a.name()).collect();
-        assert_eq!(names, vec!["abuseipdb", "dshield", "otx"]);
+        assert_eq!(names, vec!["abuseipdb", "dshield", "otx", "spamhaus"]);
     }
 
     #[test]

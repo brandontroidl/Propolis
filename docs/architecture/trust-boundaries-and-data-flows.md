@@ -133,7 +133,7 @@ flag defaults. In summary:
 | # | Path | Component | Gate (default off) | Direction |
 |---|---|---|---|---|
 | 1 | VirusTotal sample lookup/upload | `review` | `PROPOLIS_VT_ENABLED` (+ non-empty key); upload a separate flag | outbound to VirusTotal |
-| 2 | Abuse-vendor submitters (AbuseIPDB / DShield / OTX) | `review` | `PROPOLIS_VENDOR_<NAME>_ENABLED`; fail-closed with no key | outbound to vendor APIs |
+| 2 | Abuse-vendor submitters (AbuseIPDB / DShield / OTX / Spamhaus) | `review` | `PROPOLIS_VENDOR_<NAME>_ENABLED`; fail-closed with no key | outbound to vendor APIs |
 | 3 | Malware fetcher (attacker-supplied URL) | `review::fetcher` | `PROPOLIS_FETCH_ENABLED` | outbound to attacker host, SSRF-guarded |
 | 4 | Forward-confirmed reverse DNS | `console` | `PROPOLIS_CONSOLE_RDNS_ENABLED` | one PTR query via system resolver |
 | 5 | Ops-alert ntfy POST | `propolis` daemon | ops-alert `enabled` with URL and topic set (both empty: journal only, no POST; one alone: refuses to start) | outbound to operator's ntfy server |

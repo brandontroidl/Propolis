@@ -87,7 +87,7 @@ All five outbound paths default OFF and several fail closed without a
 credential/topic. Enable only what you need, and confirm each is intended:
 
 - VirusTotal (`PROPOLIS_VT_ENABLED`, honored only with a non-empty key)
-- Vendor abuse submitters AbuseIPDB / DShield / OTX (`PROPOLIS_VENDOR_*_ENABLED`)
+- Vendor abuse submitters AbuseIPDB / DShield / OTX / Spamhaus (`PROPOLIS_VENDOR_*_ENABLED`)
 - Malware fetcher (`PROPOLIS_FETCH_ENABLED`) - fetches attacker-supplied URLs
   through the SSRF vetter; leave off unless you accept that risk
 - Console reverse DNS (`PROPOLIS_CONSOLE_RDNS_ENABLED`)

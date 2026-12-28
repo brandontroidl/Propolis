@@ -28,9 +28,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use review::vendor::{
-    AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, Sighting, VendorAdapter, VendorError,
-    VendorReport, build_categories, build_dshield_categories, build_otx_categories,
-    disabled_vendor_notice,
+    AbuseIpDb, DShield, FullVendorConfig, OtxAdapter, Sighting, Spamhaus, VendorAdapter,
+    VendorError, VendorReport, build_categories, build_dshield_categories, build_otx_categories,
+    build_spamhaus_categories, disabled_vendor_notice,
 };
 
 // ---------------------------------------------------------------------
@@ -347,8 +347,12 @@ fn adapter_names_match_vendor_submission_table_convention() {
         "dshield"
     );
     assert_eq!(
-        OtxAdapter::new(client, "k", "http://127.0.0.1:1").name(),
+        OtxAdapter::new(client.clone(), "k", "http://127.0.0.1:1").name(),
         "otx"
+    );
+    assert_eq!(
+        Spamhaus::new(client, "k", "http://127.0.0.1:1").name(),
+        "spamhaus"
     );
 }
 
@@ -843,6 +847,151 @@ async fn otx_4xx_is_permanent() {
 }
 
 // ---------------------------------------------------------------------
+// Spamhaus
+// ---------------------------------------------------------------------
+
+/// The portal's IP codes are `attack`, `bulletproof` and `spam`; every category and protocol
+/// Propolis observes is an attack on this node, so all of them map to `attack`.
+#[test]
+fn spamhaus_maps_every_category_and_protocol_to_attack() {
+    for label in [
+        Some("ssh"),
+        Some("telnet"),
+        Some("ftp"),
+        Some("unknown"),
+        None,
+    ] {
+        for category in [
+            Category::Honeypot,
+            Category::Auth,
+            Category::Network,
+            Category::Waf,
+            Category::Ids,
+        ] {
+            assert_eq!(
+                build_spamhaus_categories(label, category),
+                vec!["attack".to_string()],
+                "{label:?} / {category:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn spamhaus_payload_has_threat_type_reason_and_source_with_a_bearer_key() {
+    let (base_url, server) = respond_once(200, "OK", r#"{"id":"f51d3ba4"}"#).await;
+    let adapter = Spamhaus::new(reqwest::Client::new(), "test-key", base_url);
+    let report = sample_report(build_spamhaus_categories(Some("ssh"), Category::Auth));
+
+    let result = adapter.submit(&report).await.unwrap();
+    assert!(result.accepted);
+    assert_eq!(result.status, 200);
+
+    let captured = server.await.unwrap();
+    assert_eq!(captured.method, "POST");
+    assert!(
+        captured.path.ends_with("/portal/api/v1/submissions/add/ip"),
+        "{}",
+        captured.path
+    );
+    assert_eq!(
+        captured.headers.get("authorization").map(String::as_str),
+        Some("Bearer test-key")
+    );
+    let json: serde_json::Value = serde_json::from_str(&captured.body).unwrap();
+    assert_eq!(json["threat_type"], "attack");
+    assert_eq!(json["reason"], report.comment);
+    assert_eq!(json["source"]["object"], "203.0.113.50");
+}
+
+/// The portal rejects a `reason` over 3,999 characters, so a longer comment is cut to the limit
+/// (on a character boundary, not a byte one) rather than failing the whole submission.
+#[tokio::test]
+async fn spamhaus_cuts_an_overlong_reason_to_the_documented_limit() {
+    let (base_url, server) = respond_once(200, "OK", "{}").await;
+    let adapter = Spamhaus::new(reqwest::Client::new(), "test-key", base_url);
+    let mut report = sample_report(vec!["attack".to_string()]);
+    report.comment = "\u{e9}".repeat(5_000);
+
+    adapter.submit(&report).await.unwrap();
+
+    let json: serde_json::Value = serde_json::from_str(&server.await.unwrap().body).unwrap();
+    assert_eq!(json["reason"].as_str().unwrap().chars().count(), 3_999);
+}
+
+/// 208 is the portal's "already reported": a repeat is not a failure and must not be retried.
+#[tokio::test]
+async fn spamhaus_208_already_reported_is_treated_as_success() {
+    let (base_url, server) = respond_once(208, "Already Reported", "{}").await;
+    let adapter = Spamhaus::new(reqwest::Client::new(), "test-key", base_url);
+    let report = sample_report(build_spamhaus_categories(Some("ssh"), Category::Auth));
+
+    let result = adapter.submit(&report).await.unwrap();
+    assert!(result.accepted);
+    assert_eq!(result.status, 208);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn spamhaus_400_is_permanent() {
+    let (base_url, server) = respond_once(
+        400,
+        "Bad Request",
+        r#"{"status":400,"message":"invalid IP address provided"}"#,
+    )
+    .await;
+    let adapter = Spamhaus::new(reqwest::Client::new(), "test-key", base_url);
+    let report = sample_report(vec!["attack".to_string()]);
+
+    let err = adapter.submit(&report).await.unwrap_err();
+    assert!(
+        matches!(err, VendorError::Permanent { status: 400, .. }),
+        "expected Permanent(400), got {err:?}"
+    );
+    server.await.unwrap();
+}
+
+/// A rejected key is permanent (retrying the same key cannot succeed) and its error text must not
+/// carry the key back into the submission log.
+#[tokio::test]
+async fn spamhaus_401_is_permanent_and_never_echoes_the_key() {
+    let (base_url, server) = respond_once(
+        401,
+        "Unauthorized",
+        r#"{"status":401,"message":"user is not authorized"}"#,
+    )
+    .await;
+    let adapter = Spamhaus::new(
+        reqwest::Client::new(),
+        "super-secret-spamhaus-key",
+        base_url,
+    );
+    let report = sample_report(vec!["attack".to_string()]);
+
+    let err = adapter.submit(&report).await.unwrap_err();
+    assert!(
+        matches!(err, VendorError::Permanent { status: 401, .. }),
+        "expected Permanent(401), got {err:?}"
+    );
+    assert!(!format!("{err:?}").contains("super-secret-spamhaus-key"));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn spamhaus_5xx_is_transient() {
+    let (base_url, server) = respond_once(503, "Service Unavailable", "upstream down").await;
+    let adapter = Spamhaus::new(reqwest::Client::new(), "test-key", base_url);
+    let report = sample_report(vec!["attack".to_string()]);
+
+    let err = adapter.submit(&report).await.unwrap_err();
+    assert!(
+        matches!(err, VendorError::Transient { status: 503, .. }),
+        "expected Transient(503), got {err:?}"
+    );
+    server.await.unwrap();
+}
+
+// ---------------------------------------------------------------------
 // Outbound deadlines: a vendor that accepts and never answers
 // ---------------------------------------------------------------------
 
@@ -886,6 +1035,7 @@ async fn every_adapter_gives_up_on_a_vendor_that_never_answers() {
             Box::new(AbuseIpDb::new(client.clone(), "k", base.clone())),
             Box::new(DShield::new(client.clone(), "k:k", base.clone())),
             Box::new(OtxAdapter::new(client.clone(), "k", base.clone())),
+            Box::new(Spamhaus::new(client.clone(), "k", base.clone())),
         ];
         for adapter in adapters {
             let report = sample_report(vec!["22".to_string()]);

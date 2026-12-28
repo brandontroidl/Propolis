@@ -97,7 +97,7 @@ openssl rand -hex 32         # example - produces the required 64 hex chars
 
 ### Vendor API keys (optional, opt-in)
 
-`PROPOLIS_VENDOR_{ABUSEIPDB,DSHIELD,OTX}_KEY` hold the abuse-report submitter
+`PROPOLIS_VENDOR_{ABUSEIPDB,DSHIELD,OTX,SPAMHAUS}_KEY` hold the abuse-report submitter
 credentials; DShield also uses `PROPOLIS_VENDOR_DSHIELD_USER`, composed as
 `user:key` into the single key slot (`crates/propolis/src/config.rs#load_config`). A vendor with
 `*_ENABLED=true` but an empty key is **forced disabled** (fail-closed, logged

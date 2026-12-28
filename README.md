@@ -27,7 +27,7 @@ flowchart LR
   DB --> SC["Scoring<br/>per source IP"]
   SC --> RQ{{"Review queue<br/>operator decides"}}
   RQ -->|approved| F["Blocklist feed<br/>11 formats"]
-  RQ -.->|approved, off until configured| V["Vendor reports<br/>AbuseIPDB, DShield, OTX"]
+  RQ -.->|approved, off until configured| V["Vendor reports<br/>AbuseIPDB, DShield, OTX, Spamhaus"]
   S --> Q["Quarantine spool<br/>mounted noexec"]
   Q -.->|optional| VT[VirusTotal lookup]
   F -.->|cron job you install| R[Public blocklist repo]
@@ -54,7 +54,7 @@ and is off by default.
 Captured files (SCP, SFTP, ADB pushes, FTP and TFTP uploads, downloaded droppers) go to a spool
 mounted `noexec`. The sensors themselves make no outbound connections. The daemon's
 optional outbound integrations, all off until configured, are VirusTotal lookups, abuse
-reports to AbuseIPDB, DShield and OTX, fetching droppers from attacker-supplied URLs,
+reports to AbuseIPDB, DShield, OTX and Spamhaus, fetching droppers from attacker-supplied URLs,
 reverse DNS in the console, and push alerts. A split deployment adds the collector's
 connection to your own gateway, and publishing the feed to a public repository is a
 cron job you install. [Outbound controls](docs/security/outbound-controls.md) lists

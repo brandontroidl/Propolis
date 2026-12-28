@@ -10,7 +10,7 @@
 # comment - a directive dropped here fails that test rather than being noticed in production.
 #
 # Key differences from deploy/intake.service:
-#   - Outbound HTTPS: the submission daemon calls AbuseIPDB/DShield/OTX over HTTPS
+#   - Outbound HTTPS: the submission daemon calls AbuseIPDB/DShield/OTX/Spamhaus over HTTPS
 #     (internal/design/04-review-gatekeeper-reporting.md's "Vendor adapters"), the platform's one
 #     other legitimate outbound path besides the published blocklist feed
 #     (internal/security/posture.md's "Report integrity"). RestrictAddressFamilies is
@@ -38,7 +38,7 @@
 #     never crashes the daemon); PROPOLIS_QUEUE_SCAN_INTERVAL_SECS (default 60);
 #     PROPOLIS_SUBMIT_POLL_INTERVAL_SECS (default 30); and per-vendor
 #     PROPOLIS_VENDOR_<NAME>_ENABLED (default false), _COOLDOWN_HOURS (default 24), _RATE_LIMIT
-#     (default 100), _RATE_WINDOW_HOURS (default 1), for NAME in ABUSEIPDB/DSHIELD/OTX.
+#     (default 100), _RATE_WINDOW_HOURS (default 1), for NAME in ABUSEIPDB/DSHIELD/OTX/SPAMHAUS.
 #   - PostgreSQL reachable at DATABASE_URL - provisioned and managed independently of this unit,
 #     already holding core-scoring's and this crate's own migrations applied.
 #   - the built binary at /usr/local/bin/review (crates/review, bin target "review"), invoked with
@@ -69,7 +69,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
-# Outbound HTTPS to vendor APIs (AbuseIPDB/DShield/OTX) plus the PostgreSQL connection - both
+# Outbound HTTPS to vendor APIs (AbuseIPDB/DShield/OTX/Spamhaus) plus the PostgreSQL connection - both
 # AF_INET and AF_INET6, no AF_UNIX (see this file's header: unlike intake, a local-socket
 # PostgreSQL connection is out of scope for this unit as specified).
 RestrictAddressFamilies=AF_INET AF_INET6
@@ -147,9 +147,10 @@ UMask=0077
 #     vendor HTTPS out), unlike intake (which tails sensor log files) or the sensors themselves
 #     (which write them).
 #   - IPAddressDeny=/IPAddressAllow=: review's outbound destinations are DATABASE_URL's host plus
-#     three vendor API hosts (api.abuseipdb.com, www.dshield.org, otx.alienvault.com) - real
+#     four vendor API hosts (api.abuseipdb.com, www.dshield.org, otx.alienvault.com,
+#     submit.spamhaus.org) - real
 #     candidates for an allow-list in principle, matching intake's identical reasoning for its own
-#     DATABASE_URL host. Not added here for the same reason: none of the four hosts are known at
+#     DATABASE_URL host. Not added here for the same reason: none of the five hosts are known at
 #     unit-authoring time (all are resolved from EnvironmentFile/adapter defaults at runtime, and
 #     IPAddressAllow= takes literal IPs/CIDRs, not hostnames), so hardcoding one would silently
 #     drift from the operator's actual configuration on the next key rotation or vendor endpoint

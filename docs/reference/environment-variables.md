@@ -188,7 +188,7 @@ variable in this section plus the universal ones above.
 
 ### Vendor abuse submitters (`crates/propolis/src/config.rs#load_config`, `crates/propolis/src/config.rs#load_vendor_config`)
 
-Each vendor `<V>` ∈ {`ABUSEIPDB`, `DSHIELD`, `OTX`}. These are opt-in egress
+Each vendor `<V>` ∈ {`ABUSEIPDB`, `DSHIELD`, `OTX`, `SPAMHAUS`}. These are opt-in egress
 paths, default off. See [outbound controls](../security/outbound-controls.md)
 and [integrations](integrations.md).
 
@@ -205,12 +205,14 @@ and [integrations](integrations.md).
 Concrete literal names the code reads (the `<V>` rows above, instantiated for each vendor):
 `PROPOLIS_VENDOR_ABUSEIPDB_KEY`, `PROPOLIS_VENDOR_ABUSEIPDB_URL`,
 `PROPOLIS_VENDOR_DSHIELD_KEY`, `PROPOLIS_VENDOR_DSHIELD_URL`,
-`PROPOLIS_VENDOR_OTX_KEY`, `PROPOLIS_VENDOR_OTX_URL`.
+`PROPOLIS_VENDOR_OTX_KEY`, `PROPOLIS_VENDOR_OTX_URL`,
+`PROPOLIS_VENDOR_SPAMHAUS_KEY`, `PROPOLIS_VENDOR_SPAMHAUS_URL`.
 
 Default base URLs (`crates/review/src/vendor/*.rs`):
 - abuseipdb: `https://api.abuseipdb.com` (`review/src/vendor/abuseipdb.rs#DEFAULT_BASE_URL`)
 - dshield: `https://www.dshield.org` (`review/src/vendor/dshield.rs#DEFAULT_BASE_URL`)
 - otx: `https://otx.alienvault.com` (`review/src/vendor/otx.rs#DEFAULT_BASE_URL`)
+- spamhaus: `https://submit.spamhaus.org` (`review/src/vendor/spamhaus.rs#DEFAULT_BASE_URL`)
 
 ### Feed
 
@@ -514,7 +516,7 @@ defaults and the same strict-parse/fail-closed rules unless noted.
 - **`review`** (`crates/review/src/main.rs#load_config_from_env`): `DATABASE_URL` (req),
   `PROPOLIS_QUEUE_SCAN_INTERVAL_SECS`, `PROPOLIS_SUBMIT_POLL_INTERVAL_SECS`, and
   the full `PROPOLIS_VENDOR_*` set (`_KEY`/`_URL`/`_ENABLED`/`_COOLDOWN_HOURS`/
-  `_RATE_LIMIT`/`_RATE_WINDOW_HOURS` for abuseipdb/dshield/otx plus
+  `_RATE_LIMIT`/`_RATE_WINDOW_HOURS` for abuseipdb/dshield/otx/spamhaus plus
   `PROPOLIS_VENDOR_DSHIELD_USER`), same defaults as unified. It also reads the operator
   lists the feed reads, so one list governs both the published feed and vendor reporting:
   `PROPOLIS_FEED_ALLOWLIST`, `PROPOLIS_FEED_ALLOWLIST_FILE`, `PROPOLIS_FEED_ASN_ALLOWLIST`

@@ -61,7 +61,7 @@
 #     /var/lib/propolis/quarantine - where intake sets aside a log line the database always refuses),
 #     PROPOLIS_POLL_INTERVAL_MS (default 1000), PROPOLIS_REVIEW_ENABLED (default true),
 #     PROPOLIS_QUEUE_SCAN_INTERVAL_SECS (default 60), PROPOLIS_SUBMIT_POLL_INTERVAL_SECS
-#     (default 30), PROPOLIS_VENDOR_{ABUSEIPDB,DSHIELD,OTX}_{KEY,URL,ENABLED,COOLDOWN_HOURS,
+#     (default 30), PROPOLIS_VENDOR_{ABUSEIPDB,DSHIELD,OTX,SPAMHAUS}_{KEY,URL,ENABLED,COOLDOWN_HOURS,
 #     RATE_LIMIT,RATE_WINDOW_HOURS} (DSHIELD also takes _USER), PROPOLIS_FEED_ENABLED
 #     (default true), PROPOLIS_FEED_OUTPUT_DIR (default /var/lib/propolis/feed/current),
 #     PROPOLIS_FEED_BUILD_INTERVAL_SECS (default 900), PROPOLIS_FEED_AGGRESSIVE_TTL_HOURS

@@ -36,7 +36,7 @@ flowchart LR
     FP["7 Feed publication<br/>operator cron"]
   end
   VT --> VTD[("virustotal.com")]
-  VS --> VD[("AbuseIPDB, DShield, OTX")]
+  VS --> VD[("AbuseIPDB, DShield, OTX, Spamhaus")]
   MF --> AU[("URLs from attacker input,<br/>forbidden-target guard applies")]
   RD --> DNS[("DNS resolver")]
   NT --> NTD[("ntfy topic you chose")]
@@ -93,7 +93,7 @@ default false (`crates/propolis/src/config.rs#load_config`). A per-UTC-day reque
 
 ### 2. Vendor abuse submitters (`review`)
 
-AbuseIPDB, DShield, and OTX submitters, each gated by its own
+AbuseIPDB, DShield, OTX, and Spamhaus submitters, each gated by its own
 `PROPOLIS_VENDOR_<NAME>_ENABLED` flag, default false
 (`crates/review/src/main.rs#load_vendor_config`). Fail-closed: an enabled vendor with no API
 key is logged "enabled but no API key configured; treating as disabled" and

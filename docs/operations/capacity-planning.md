@@ -436,23 +436,20 @@ runs that load with four workers and requires a peak under half of `MemoryMax`. 
 the same run acknowledged every write, 501,761,024 bytes held, and peaked at 817,840 KiB, three
 times `MemoryMax`; under the unit's limit the kernel killed the sensor at about 230 sessions.
 
-Residuals, stated plainly. Kernel socket buffers are charged to the unit's cgroup but are not in
-this sum or in the resident figures, and the sensor does not bound them. A peer that sends a
-SET inside the floors (so the pool never sees it), pipelines 4096-command batches of GET for it
-and never reads leaves the sensor blocked in the reply write while the kernel holds the unsent
-replies. Measured on loopback with `MemoryMax=256M` and swap off: 64 such sessions from one
-source held 220,413,952 bytes of socket memory (`memory.stat` `sock`) while the sensor's
-resident set stayed at 18 MB, and 256 sessions on each listener had the kernel kill the sensor
-in about two seconds. The same shape against the code before the pool held 197,763,072 bytes, so
-the pool did not introduce it. The kernel's autotuned send buffer allows up to 4 MiB a socket
-here (`net.ipv4.tcp_wmem`), about eight times `MemoryMax` across 512 sessions, so that limit
-does not protect the unit. The reply write now gives up after the idle timeout
-(`crates/sensor-redis/src/handler.rs#write_reply`), which ends such a session and releases its
-buffers, but it does not stop the buffers filling inside that window. Closing the window means
-capping `SO_SNDBUF` on every accepted socket, a change to the accept path in `sensor-framework`
-that every sensor shares and is not made here. Loopback has a 64 KiB segment size, so its
-buffers grow faster than they would over an internet path; how far a remote peer gets is not
-measured. Memory the allocator keeps after a session frees it counts against `MemoryMax` and is not charged to the
+Kernel socket buffers are charged to the unit's cgroup but are not in this sum or in the resident
+figures. They are bounded separately: every accepted connection gets a fixed send buffer
+(`crates/sensor-framework/src/listener.rs#SEND_BUFFER_BYTES`, 128 KiB as the kernel counts it), and
+redis, mqtt and the FTP control channel fix both directions at 32 KiB
+(`crates/sensor-framework/src/listener.rs#clamp_socket_buffers`). A peer that pipelines GETs of a stored
+value and never reads used to leave the kernel holding megabytes a session: 64 such sessions
+from one source held about 250 MiB, and enough of them had the kernel kill the unit in seconds.
+The same load now holds about 13 MiB, the test client's own buffers included (loopback, debug
+binary, `net.ipv4.tcp_wmem` maximum 4 MiB). The reply write also gives up after the idle timeout
+(`crates/sensor-redis/src/handler.rs#write_reply`), which ends such a session.
+
+Residuals, stated plainly. On the other sensors the receive buffer is still autotuned: a fixed one is
+the window the sensor advertises, so it is set only where a handler is known to stop reading.
+Memory the allocator keeps after a session frees it counts against `MemoryMax` and is not charged to the
 pool; the 28-CPU figure shows it. The number of runtime worker threads follows the CPUs the
 process may use.
 

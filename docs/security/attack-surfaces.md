@@ -174,8 +174,8 @@ Controls:
   `sanitize_value` before entering an event record (CR/LF, ANSI, bidi, zero-width, length
   cap). See [input-handling.md](input-handling.md).
 - **No HTTP client in the sensor dependency closure** (sensors are egress-free by
-  construction). Note the per-crate dependency assertion is enforced by test only for
-  `sensor-ssh`; the workspace lockfile does contain HTTP clients used by the non-sensor
+  construction). A test walks every `crates/sensor-*` manifest for one
+  (`crates/sensor-framework/tests/deploy_test.rs#no_sensor_crate_depends_on_an_http_client`); the workspace lockfile does contain HTTP clients used by the non-sensor
   paths below. See [never-execute.md](never-execute.md) and
   [outbound-controls.md](outbound-controls.md).
 - **Credential privacy.** A submitted password is read only far enough to advance the

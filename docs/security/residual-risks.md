@@ -121,9 +121,6 @@ sensor can produce, and a line dated more than an hour ahead is refused. What re
   queue that has a thousand established events, and that approval does not lapse. The lapse is
   noticed by the queue scan, so a node that was down for the whole quiet period keeps the
   approval.
-- **A report's `first_seen` is a sighting of any kind.** The attack time sent to a vendor is the
-  address's last established sighting, but the `first_seen` quoted in the vendor comment is the
-  row's first sighting of any kind, which a datagram under a forged source may have set.
 - **What was stored before these checks.** Ledger rows and `ip_score` rows written by an earlier
   version keep the sensor names and timestamps they had. Nothing re-validates the ledger and
   nothing rebuilds a projection, so a row whose `last_seen` or `decay_anchor` was moved back by
@@ -190,7 +187,8 @@ runs (with a warning), and then the checks are the only boundary.
 
 ## Unauthenticated console metrics
 
-`/health`, `/ready`, and `/metrics` are unauthenticated. This is safe *only*
+`/health` and `/ready` are unauthenticated, and so is `/metrics` unless
+`PROPOLIS_CONSOLE_METRICS_TOKEN` is set. This is safe *only*
 because the console defaults to loopback-only. Binding the console to a routable
 address without a fronting proxy exposes operational metrics to the network. See
 [authn/authz](./authn-authz.md) and [attack surfaces](./attack-surfaces.md).

@@ -73,7 +73,7 @@ Owner: [security/never-execute.md](security/never-execute.md).
 | Per-sensor static-check tests fail the build if any `.rs` gains an exec call (8 tests; ssh test also covers `sensor-framework/src`). | `crates/sensor-ssh/tests/shell_test.rs:121,145-160`; cred `:488`, adb `:356`, ftp `:255`, http `:198`, redis `:270`, smtp `:358`, telnet `:181` | IMPLEMENTED |
 | Deployment-layer W^X: every unit sets `MemoryDenyWriteExecute=yes` (correct spelling). | `deploy/sensor-ssh.service:104-112`; asserted `crates/sensor-framework/tests/deploy_test.rs:100-102` | IMPLEMENTED |
 | Fake shell's `wget`/`curl` return canned transcripts with zero network I/O; no process-spawn or HTTP client in the crate. | `crates/sensor-framework/src/shell/mod.rs:9-29` | IMPLEMENTED |
-| Gap: `sensor-catchall` has no `never_exec_static_check` regression guard (covered only by the whole-workspace grep). | absence in `crates/sensor-catchall/tests/` | [inferred] (coverage gap) |
+| `sensor-catchall` carries the same `never_exec_static_check` guard. | `crates/sensor-catchall/tests/integration.rs#never_exec_static_check` | IMPLEMENTED |
 
 ---
 
@@ -328,5 +328,3 @@ Owner: [overview/maturity-and-status.md](overview/maturity-and-status.md).
   any vendor payload") are grep- or read-negative over the source and marked
   `[inferred]`; they are only as strong as the search population, which was the full
   non-test `src` tree in each case.
-- `sensor-catchall` lacks a `never_exec_static_check` regression guard; the exec-free
-  guarantee for it rests on the whole-workspace grep, not a per-crate test.

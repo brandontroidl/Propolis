@@ -39,6 +39,18 @@ const MAX_CONSECUTIVE_RETRIES: u32 = 5;
 
 #[tokio::main]
 async fn main() {
+    // Before the configuration is read, so an installed file can say which commit it is on a host
+    // where nothing is configured yet (`deploy/deploy-stamp.sh` asks it this way).
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!(
+            "shipper {} ({}, built {})",
+            env!("CARGO_PKG_VERSION"),
+            env!("PROPOLIS_GIT_SHA"),
+            env!("PROPOLIS_BUILD_TIMESTAMP")
+        );
+        return;
+    }
+
     log_format::init(tracing::level_filters::LevelFilter::ERROR);
 
     let config = match load_config_from_env() {

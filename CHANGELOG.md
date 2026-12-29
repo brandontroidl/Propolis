@@ -21,6 +21,17 @@
 
 ### Fixed
 
+- **A peer that never reads can no longer exhaust a sensor's memory through the kernel** - every
+  accepted connection gets a fixed send buffer, and redis fixes both directions as mqtt and the FTP
+  control channel already did. 64 sessions pipelining GETs without reading held about 250 MiB of
+  socket memory against a 256 MiB unit; the same load now holds about 13 MiB
+  (`crates/sensor-framework/src/listener.rs#SEND_BUFFER_BYTES`).
+- **Vendor reports start at the first connection** - the comment and window quoted
+  `ip_score.first_seen`, which a datagram under a forged source can set
+  (`crates/review/src/submit.rs#first_established`).
+- **A small log rotated and refilled between two polls is read from its start** - under 256 bytes the
+  tailer took the replacement for growth and skipped the beginning of the new content
+  (`crates/log-tailer/src/tailer.rs#LogTailer::maybe_false_positive_replaced`).
 - **Spool mount lines keep the directory's owner and mode** - a fresh tmpfs is `root:root` mode
   1777, which replaced the `0750` owner `provision.sh` gave each spool directory (sensor unable to
   write, or every local user able to). The fstab lines printed by `install.sh` and the
@@ -29,6 +40,11 @@
 
 ### Added
 
+- **config-check: `syscall-filter` and `egress`** - names each running unit still on the broad syscall
+  filter it shipped with, lists the outbound paths `propolis.env` turns on, and reports one switched
+  on without its key. The routable-console finding now reads `PROPOLIS_CONSOLE_METRICS_TOKEN`.
+- **`gateway --version` and `shipper --version`**, both recorded in the deploy stamp.
+- **`sensor-catchall` carries the never-execute guard** every other sensor has.
 - **Spamhaus Threat Intel Community submitter** - a fourth vendor adapter, off until
   `PROPOLIS_VENDOR_SPAMHAUS_ENABLED=true` and a key are set. It posts each operator-approved address
   to the portal's `submissions/add/ip` with threat type `attack` and the report comment as the

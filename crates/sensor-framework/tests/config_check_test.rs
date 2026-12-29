@@ -112,6 +112,12 @@ struct Fx {
 
 const UFW_ALL: &str = "Status: active\nLogging: on (low)\nDefault: deny (incoming), allow (outgoing), disabled (routed)\nNew profiles: skip\n\nTo                         Action      From\n--                         ------      ----\n22/tcp                     ALLOW IN    Anywhere\n1883/tcp                   ALLOW IN    Anywhere\n5432/tcp                   ALLOW IN    Anywhere\n69/udp                     ALLOW IN    Anywhere\n53                         ALLOW IN    Anywhere\n22/tcp (v6)                ALLOW IN    Anywhere (v6)\n";
 
+/// The filter every unit in deploy/ carries (`the_shipped_filter_is_the_one_the_fixture_uses`).
+const SHIPPED_FILTER: &str =
+    "[Service]\nSystemCallFilter=@system-service\nSystemCallFilter=~@privileged @resources\n";
+/// The shape `deploy/syscall-profile.sh` prints: a reset, then single calls.
+const NARROWED: &str = "[Service]\nSystemCallFilter=\nSystemCallFilter=accept4 read write\n";
+
 impl Fx {
     fn p(&self, rel: &str) -> PathBuf {
         self.root.path().join(rel)
@@ -263,6 +269,9 @@ impl Fx {
             "sensor-dns",
         ] {
             fx.unit(&format!("{u}.service"), "enabled", "active");
+            // As shipped, then narrowed by the drop-in syscall-profile.sh prints.
+            fx.write(&format!("state/unit_files/{u}.service"), SHIPPED_FILTER);
+            fx.write(&format!("state/unit_dropins/{u}.service.conf"), NARROWED);
         }
         fx.unit("propolis-logrotate.timer", "enabled", "active");
 
@@ -396,7 +405,12 @@ case "$1" in
   is-enabled) f="$d/enabled/$2"; if [ -f "$f" ]; then cat "$f"; [ "$(cat "$f")" = enabled ]; exit $?; fi; echo not-found; exit 4 ;;
   is-active) f="$d/active/$2"; if [ -f "$f" ]; then cat "$f"; [ "$(cat "$f")" = active ]; exit $?; fi; echo inactive; exit 3 ;;
   is-failed) f="$d/failed/$2"; if [ -f "$f" ]; then cat "$f"; exit 0; fi; echo active; exit 1 ;;
-  show) [ -f "$d/backup_env" ] && cat "$d/backup_env"; exit 0 ;;
+  show)
+    case "$*" in
+      *FragmentPath*) for u in "$@"; do :; done; f="$d/unit_files/$u"; [ -f "$f" ] && echo "$f"; exit 0 ;;
+      *DropInPaths*) for u in "$@"; do :; done; f="$d/unit_dropins/$u.conf"; [ -f "$f" ] && echo "$f"; exit 0 ;;
+    esac
+    [ -f "$d/backup_env" ] && cat "$d/backup_env"; exit 0 ;;
 esac
 exit 1
 "#,
@@ -2401,6 +2415,16 @@ type Scenario = (&'static str, fn(&Fx));
 /// One fixture per way the host can be wrong; together they raise every finding id.
 fn fix_scenarios() -> Vec<Scenario> {
     vec![
+        ("a unit still on the shipped syscall filter", |fx| {
+            std::fs::remove_file(fx.p("state/unit_dropins/sensor-ssh.service.conf")).unwrap();
+        }),
+        ("an outbound path switched on without its key", |fx| {
+            fx.set_env_line(
+                "etc/propolis.env",
+                "PROPOLIS_VT_ENABLED=",
+                Some("PROPOLIS_VT_ENABLED=true"),
+            );
+        }),
         ("the daemon's database role owns the ledger", |fx| {
             fx.write("state/psql_role_out", "propolis|t||t|t\n");
         }),
@@ -5094,4 +5118,152 @@ fn the_console_bind_is_reported_when_it_leaves_loopback() {
     }
     std::fs::remove_file(fx.p("etc/propolis.env")).unwrap();
     assert!(state(&fx).is_none());
+}
+
+fn global_row(fx: &Fx, id: &str) -> Option<(String, String)> {
+    fx.json()["global"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .map(|r| {
+            (
+                r["state"].as_str().unwrap().to_string(),
+                r["text"].as_str().unwrap().to_string(),
+            )
+        })
+}
+
+/// The syscall-filter tests stand on the units shipping this exact pair of lines. If the shipped
+/// filter changes shape, the check that recognises it has to change with it.
+#[test]
+fn the_shipped_filter_is_the_one_the_fixture_uses() {
+    let deploy = Path::new(SCRIPT).parent().unwrap();
+    for unit in ["sensor-ssh.service", "propolis.service", "gateway.service"] {
+        let text = std::fs::read_to_string(deploy.join(unit)).unwrap();
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("SystemCallFilter="))
+            .collect();
+        let fixture: Vec<&str> = SHIPPED_FILTER.lines().skip(1).collect();
+        assert_eq!(lines, fixture, "{unit}");
+    }
+}
+
+/// A running unit still on the filter it shipped with is named; one narrowed by a drop-in is not.
+#[test]
+fn a_running_unit_still_on_the_shipped_syscall_filter_is_reported() {
+    let fx = Fx::new();
+    assert_eq!(
+        global_row(&fx, "syscall-filter").unwrap(),
+        (
+            "ok".to_string(),
+            "5 running units have a narrowed filter".to_string()
+        )
+    );
+
+    // No drop-in; a drop-in that adds to the broad list without the reset, which leaves it broad;
+    // a unit with no filter at all.
+    std::fs::remove_file(fx.p("state/unit_dropins/sensor-ssh.service.conf")).unwrap();
+    fx.write(
+        "state/unit_dropins/sensor-dns.service.conf",
+        "[Service]\nSystemCallFilter=accept4 read\n",
+    );
+    std::fs::remove_file(fx.p("state/unit_dropins/sensor-mqtt.service.conf")).unwrap();
+    fx.write("state/unit_files/sensor-mqtt.service", "[Service]\n");
+    let (state, text) = global_row(&fx, "syscall-filter").unwrap();
+    assert_eq!(state, "warn");
+    assert!(text.starts_with("3 of 5 running units"), "{text}");
+    let v = fx.json();
+    let hit = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "syscall-filter-broad")
+        .expect("a finding");
+    let msg = hit["message"].as_str().unwrap();
+    for unit in ["sensor-ssh", "sensor-dns", "sensor-mqtt"] {
+        assert!(msg.contains(&format!("{unit}.service")), "{msg}");
+    }
+    for unit in ["sensor-tftp", "sensor-cred"] {
+        assert!(!msg.contains(unit), "{msg}");
+    }
+
+    // A stopped unit confines nothing, so it is not counted.
+    fx.unit("sensor-ssh.service", "enabled", "inactive");
+    let (_, text) = global_row(&fx, "syscall-filter").unwrap();
+    assert!(text.starts_with("2 of 4 running units"), "{text}");
+
+    // systemd naming no unit file is unknown, never a pass.
+    let fx = Fx::new();
+    std::fs::remove_file(fx.p("state/unit_files/sensor-tftp.service")).unwrap();
+    assert_eq!(global_row(&fx, "syscall-filter").unwrap().0, "unknown");
+}
+
+/// The outbound paths that are on are listed; one the daemon treats as off for want of a key is a
+/// finding. The flag is read as the daemon reads it: `true` in any case, and nothing else.
+#[test]
+fn the_outbound_paths_that_are_on_are_listed_and_a_missing_key_is_reported() {
+    let fx = Fx::new();
+    let set = |name: &str, value: &str| {
+        fx.set_env_line(
+            "etc/propolis.env",
+            &format!("{name}="),
+            Some(&format!("{name}={value}")),
+        );
+    };
+    assert_eq!(
+        global_row(&fx, "egress").unwrap(),
+        (
+            "ok".to_string(),
+            "no enrichment or reporting path is on".to_string()
+        )
+    );
+    set("PROPOLIS_VENDOR_SPAMHAUS_ENABLED", "True");
+    set("PROPOLIS_VENDOR_SPAMHAUS_KEY", "k3y-value");
+    set("PROPOLIS_FETCH_ENABLED", "true");
+    set("PROPOLIS_CONSOLE_RDNS_ENABLED", "1");
+    assert_eq!(
+        global_row(&fx, "egress").unwrap(),
+        (
+            "ok".to_string(),
+            "on: Spamhaus, malware fetcher".to_string()
+        )
+    );
+    assert!(!fx.run(&[]).out.contains("k3y-value"));
+
+    set("PROPOLIS_VENDOR_OTX_ENABLED", "true");
+    let (state, text) = global_row(&fx, "egress").unwrap();
+    assert_eq!(state, "warn");
+    assert!(text.ends_with("on without a key: OTX"), "{text}");
+    assert_eq!(
+        finding_ids(&fx)
+            .iter()
+            .filter(|id| *id == "egress-keyless")
+            .count(),
+        1
+    );
+    std::fs::remove_file(fx.p("etc/propolis.env")).unwrap();
+    assert!(global_row(&fx, "egress").is_none());
+}
+
+/// The routable-console finding says `/metrics` is open only when no token is set.
+#[test]
+fn the_routable_console_finding_reads_the_metrics_token() {
+    let fx = Fx::new();
+    fx.set_env_line(
+        "etc/propolis.env",
+        "PROPOLIS_CONSOLE_BIND=",
+        Some("PROPOLIS_CONSOLE_BIND=192.0.2.10:8080"),
+    );
+    assert!(fx.run(&[]).has("/metrics is unauthenticated"));
+    fx.set_env_line(
+        "etc/propolis.env",
+        "PROPOLIS_CONSOLE_METRICS_TOKEN=",
+        Some("PROPOLIS_CONSOLE_METRICS_TOKEN=t0ken-value"),
+    );
+    let r = fx.run(&[]);
+    assert!(!r.has("/metrics is unauthenticated"), "{}", r.out);
+    assert!(r.has("the /metrics token does too"), "{}", r.out);
+    assert!(!r.has("t0ken-value"));
 }

@@ -40,9 +40,6 @@ The honeypot captures what an attacker sends and **never runs it**. No source un
 the dependency tree, not a runtime guard that could be misconfigured off. Reinforced by
 per-sensor static-check regression tests, deployment-layer `MemoryDenyWriteExecute`, and
 no-execute spool permissions. Owned by [never-execute](../security/never-execute.md).
-Note the one coverage asymmetry: `sensor-catchall` has no per-crate
-`never_exec_static_check` guard (its source is still clean by whole-workspace grep) -
-carried as a residual item.
 
 ### Egress is scoped, not absent
 
@@ -123,8 +120,8 @@ Stated plainly and owned by [residual risks](../security/residual-risks.md):
 - Enabled egress paths are real egress (the fetcher deliberately dials attacker-supplied hosts).
 - **Honeypot-detection tells** - no emulation is indistinguishable to a determined adversary;
   IP rotation is the practical recovery lever.
-- `/health`, `/ready`, `/metrics` are unauthenticated - safe only because the console
-  defaults to loopback.
+- `/health`, `/ready`, and (without `PROPOLIS_CONSOLE_METRICS_TOKEN`) `/metrics` are
+  unauthenticated - safe only because the console defaults to loopback.
 
 ## Disclosure
 

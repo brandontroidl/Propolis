@@ -60,8 +60,8 @@ Watch, at minimum:
 - the `dropped`/`spool-refused` journal WARNs - a rising count means the capture layer
   is shedding load under a flood (expected: covertness over completeness), not a crash.
 
-`/metrics` is unauthenticated and safe only because the console is loopback-only; do not
-expose it if you proxy the console.
+`/metrics` needs no login unless `PROPOLIS_CONSOLE_METRICS_TOKEN` is set, and without the token is
+safe only on loopback; do not expose it if you proxy the console.
 
 ## The review-and-publish loop
 

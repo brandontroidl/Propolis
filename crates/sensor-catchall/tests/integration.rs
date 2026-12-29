@@ -201,3 +201,41 @@ async fn wire_record_signal_types_map_to_valid_from_signal() {
         );
     }
 }
+
+/// The catch-all stores whatever bytes it is sent, so no code in this crate may start a process
+/// or reach an exec call: the same guard every other sensor carries.
+#[test]
+fn never_exec_static_check() {
+    let mut scanned = 0;
+    let mut found = Vec::new();
+    let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            scanned += 1;
+            let content = std::fs::read_to_string(&path).unwrap();
+            for banned in [
+                "process::Command",
+                "Command::new",
+                "libc::exec",
+                "nix::unistd::exec",
+            ] {
+                if content.contains(banned) {
+                    found.push(format!("{}: {banned}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(scanned >= 4, "only {scanned} source files were scanned");
+    assert!(
+        found.is_empty(),
+        "sensor-catchall must not spawn processes: {found:?}"
+    );
+}

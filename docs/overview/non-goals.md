@@ -16,7 +16,8 @@ features; see [Limitations](limitations.md) for residual risks within scope.
   listeners. It does not inspect arbitrary traffic on the wire and does not block
   inline. The blocklist it produces is synced to your firewall out of band.
 
-- **Not multi-tenant or SaaS.** It is a single-node platform you run yourself. There
+- **Not multi-tenant or SaaS.** You run it yourself, on one host or as a control
+  plane with [collectors](../operations/split-deployment.md). There
   is no tenant isolation model, no per-customer separation, no hosted control plane.
 
 - **Not a managed service.** There is no vendor operating it for you, no SLA, and no

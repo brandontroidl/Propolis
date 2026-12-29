@@ -16,8 +16,10 @@ Scope decisions (what Propolis deliberately does not do) are in
 
 ## Single-node blast radius
 
-Propolis is a single-node platform. Sensors, the unified daemon, and PostgreSQL run
-on one host; a compromise or failure of that host affects everything. There is no
+In the default deployment the sensors, the unified daemon, and PostgreSQL run on one
+host; a compromise or failure of that host affects everything. The
+[split deployment](../operations/split-deployment.md) moves the sensors to separate
+collector hosts, but the daemon and its database are still one control plane. There is no
 built-in high availability, failover, or off-host redundancy. Backup and recovery
 are operator responsibilities - see
 [`../operations/backup-and-restore.md`](../operations/backup-and-restore.md).
@@ -86,19 +88,6 @@ lag readings include it. The rotation guard skips a log that is too far behind o
 unread ([retention](../operations/retention.md#rotation-while-intake-is-behind)); a log that
 skips for long grows until `sensor-log-oversized` pages. If `.1` cannot be used, the unread part
 is lost and `intake-rotation-loss` pages.
-
-## Tailer misreads a small rotated log as growth
-
-Open item, not yet fixed. The log tailer that intake, the shipper and `propolis-watch` share
-detects a `copytruncate` rotation by the read offset passing the file's size, or by the first 256
-bytes changing. Below 256 bytes those bytes change with ordinary appends too, so a file that was
-under 256 bytes and has only grown is trusted as growth
-(`crates/log-tailer/src/tailer.rs#LogTailer::maybe_false_positive_replaced`). If such a small log
-is rotated and refilled past the old read offset before the next poll (one second for intake, a
-quarter second for the watcher), the tailer keeps reading from the old offset and the start of the
-new content is skipped. A production log is rotated at 100 MB (`deploy/logrotate-sensors.conf`),
-so the window is narrow: it needs a rotation of an almost empty log, forced by hand, followed by
-a burst. A fix needs a rotation signal that does not depend on the size of the leading window.
 
 ## Egress paths exist and must be understood
 

@@ -11,8 +11,10 @@ last-verified: 2026-10-07
 
 Propolis runs decoy services on addresses you own, records what attackers do to
 them, scores each source address from that evidence, and turns the result into a
-firewall blocklist and, if you choose, abuse reports to third-party vendors. It is a
-single node: one PostgreSQL database, one daemon, and one hardened process per sensor.
+firewall blocklist and, if you choose, abuse reports to third-party vendors. By
+default it is a single node: one PostgreSQL database, one daemon, and one hardened process
+per sensor. The sensors can also run on separate
+[collector hosts](../operations/split-deployment.md).
 
 Use it on infrastructure you own or are authorized to monitor. [Ethical use](ethical-use.md)
 sets out the boundaries this depends on.

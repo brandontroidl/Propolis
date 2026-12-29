@@ -103,7 +103,7 @@ narrative owner. Reference values (ports, routes, constants) are owned by the
 
 | Invariant | Doc page(s) | Coverage | Note |
 |---|---|---|---|
-| 1. Never-execute (no spawn/exec) | [security/never-execute.md](security/never-execute.md) | documented | Whole-workspace grep clean; 10 per-sensor static-check tests; W^X at deploy. The one flagged item (`sensor-catchall` lacks a `never_exec_static_check` regression test) is documented in never-execute.md. |
+| 1. Never-execute (no spawn/exec) | [security/never-execute.md](security/never-execute.md) | documented | Whole-workspace grep clean; a static-check test in each of the twelve sensors; W^X at deploy. |
 | 2. Sensors egress-free by construction | [security/outbound-controls.md](security/outbound-controls.md), [security/supply-chain.md](security/supply-chain.md) | documented | Scoped to sensor crates (GLOBAL CORRECTION 1); the workspace is NOT egress-free - stated plainly. |
 | 3. Five gated outbound paths (all default OFF) | [security/outbound-controls.md](security/outbound-controls.md), [reference/environment-variables.md](reference/environment-variables.md) | documented | VT, vendor submitters, console rDNS, GeoLite2 (local, not network), ops-alert ntfy; each opt-in, several fail-closed. |
 | 4. Fetcher SSRF guard | [security/malware-custody.md](security/malware-custody.md), [security/input-handling.md](security/input-handling.md) | documented | Scheme allowlist, userinfo reject, DNS-rebinding defense, address pinning, forbidden-target check, tftp port lock. |

@@ -47,8 +47,8 @@ The console `/metrics` endpoint exposes process counters derived per scrape:
 - `propolis_review_queue_pending` gauges the review backlog, and
   `propolis_volume_review_pending` the volume candidates waiting on the volume tab.
 
-`/metrics` is unauthenticated but only because the console binds loopback by
-default. Scrape it locally:
+`/metrics` needs no login unless `PROPOLIS_CONSOLE_METRICS_TOKEN` is set (then send it as a bearer
+token). Scrape it locally:
 
 ```
 curl -s localhost:8080/metrics | grep -E 'events_(ingested|rejected)_total|review_queue_pending'

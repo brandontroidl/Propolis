@@ -215,8 +215,11 @@ could carry a WAN vantage address - confirmed by reading all four
 (`crates/review/src/vendor/spamhaus.rs#Payload`, `crates/review/src/vendor/abuseipdb.rs#ReportPayload`, `crates/review/src/vendor/dshield.rs#LogEntry`, `crates/review/src/vendor/otx.rs#PulsePayload`, `crates/review/src/vendor/otx.rs#Indicator`).
 
 The report comment is
-`"propolis: {ip} - {N} event(s) across {M} categor{y/ies} since {first_seen}, current score {raw.round_dp(1)}"`,
-and `evidence_window = (first_seen, established_last_seen)` (`crates/review/src/submit.rs#build_report`).
+`"propolis: {ip} - {N} event(s) across {M} categor{y/ies} since {first connection}, current score {raw.round_dp(1)}"`,
+and `evidence_window = (first connection, established_last_seen)` (`crates/review/src/submit.rs#build_report`).
+The first connection is the address's oldest event over a completed TCP connection
+(`crates/review/src/submit.rs#first_established`), not `ip_score.first_seen`, which a datagram under a
+forged source can set.
 `N` is `established_event_count`, the address's events over completed TCP connections: the stored
 `event_count` also counts every datagram that named the address, and the comment is public on
 OTX. The end of the window, the attack time a vendor is told, is the address's last established

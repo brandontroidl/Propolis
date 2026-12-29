@@ -141,6 +141,10 @@ installed_sha() {
 
 PROPOLIS_INSTALLED_SHA="$(installed_sha "$BIN_DIR/propolis")"
 CONSOLE_INSTALLED_SHA="$(installed_sha "$BIN_DIR/console")"
+# The two binaries every collector's evidence passes through. Recorded for the operator; the fleet
+# pane reads only the two above.
+GATEWAY_INSTALLED_SHA="$(installed_sha "$BIN_DIR/gateway")"
+SHIPPER_INSTALLED_SHA="$(installed_sha "$BIN_DIR/shipper")"
 
 # A mismatch means the file on disk is not the commit this deploy just built - loud on stderr,
 # where an operator running install.sh/upgrade.sh is already watching, rather than silent until
@@ -157,6 +161,8 @@ warn_on_mismatch() {
 }
 warn_on_mismatch "$BIN_DIR/propolis" "$PROPOLIS_INSTALLED_SHA"
 warn_on_mismatch "$BIN_DIR/console" "$CONSOLE_INSTALLED_SHA"
+warn_on_mismatch "$BIN_DIR/gateway" "$GATEWAY_INSTALLED_SHA"
+warn_on_mismatch "$BIN_DIR/shipper" "$SHIPPER_INSTALLED_SHA"
 
 OUT_DIR="$(dirname "$OUT_FILE")"
 mkdir -p "$OUT_DIR"
@@ -167,9 +173,10 @@ mkdir -p "$OUT_DIR"
 TMP_FILE="$(mktemp "$OUT_DIR/.deploy-stamp.json.XXXXXX")"
 trap 'rm -f "$TMP_FILE"' EXIT
 
-printf '{"head_sha": "%s", "origin_main_sha": "%s", "origin_url": "%s", "branch": "%s", "pulled_at": "%s", "built_at": "%s", "installed": {"propolis": "%s", "console": "%s"}}\n' \
+printf '{"head_sha": "%s", "origin_main_sha": "%s", "origin_url": "%s", "branch": "%s", "pulled_at": "%s", "built_at": "%s", "installed": {"propolis": "%s", "console": "%s", "gateway": "%s", "shipper": "%s"}}\n' \
     "$HEAD_SHA" "$ORIGIN_MAIN_SHA" "$ORIGIN_URL" "$BRANCH" "$PULLED_AT" "$BUILT_AT" \
-    "$PROPOLIS_INSTALLED_SHA" "$CONSOLE_INSTALLED_SHA" > "$TMP_FILE"
+    "$PROPOLIS_INSTALLED_SHA" "$CONSOLE_INSTALLED_SHA" \
+    "$GATEWAY_INSTALLED_SHA" "$SHIPPER_INSTALLED_SHA" > "$TMP_FILE"
 
 chmod 0644 "$TMP_FILE"
 mv -f "$TMP_FILE" "$OUT_FILE"

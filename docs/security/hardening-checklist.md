@@ -40,6 +40,7 @@ allowlist and replace the placeholder in each `deploy/*.service` unit.
   a restart, add the trace of any call that failed, and only then regenerate with `--kill`.
 - Repeat after every upgrade that changes a binary.
 
+`config-check.sh` names every running unit still on the shipped filter (`syscall-filter`).
 Until this is done, treat the syscall sandbox as absent (see
 [residual-risks.md](./residual-risks.md)).
 
@@ -66,8 +67,8 @@ the only one. See [malware custody](./malware-custody.md).
   inbound surface the sensors need.
 - **Keep the console loopback-only.** It defaults to `127.0.0.1:8080`. Do not set
   `PROPOLIS_CONSOLE_BIND` to a routable address without a fronting reverse proxy
-  (next item) - the console serves plain HTTP and the `/metrics` endpoint is
-  unauthenticated by design (acceptable only because it is loopback).
+  (next item): the console serves plain HTTP. `/metrics` needs no login unless you set
+  `PROPOLIS_CONSOLE_METRICS_TOKEN`; set it if anything but loopback can reach the console.
 - Restrict outbound egress at the host firewall to exactly the paths you enable
   (see step 5). Sensors make no outbound connections.
 - For a containerized PostgreSQL, do **not** use `host all all all trust` in
@@ -78,13 +79,16 @@ the only one. See [malware custody](./malware-custody.md).
 The console has **no in-process TLS** (seven of the twelve sensors, the attacker-facing ones, terminate TLS themselves; ssh, telnet, adb, tftp and catchall do not). It is plain HTTP on a `TcpListener`
 (`console::server::serve`, HTTP/1.1, no rustls). If the console must be reachable beyond loopback,
 front it with an operator-provided TLS-terminating reverse proxy bound to
-loopback upstream. This is an operator responsibility, not a built-in feature.
+loopback upstream, and set `PROPOLIS_CONSOLE_TRUSTED_PROXY=true`. Without it the proxy looks like a
+loopback client and the session cookie is sent without `Secure`; `config-check.sh` cannot see this,
+because it cannot see the proxy. This is an operator responsibility, not a built-in feature.
 See [../operations/networking-tls.md](../operations/networking-tls.md).
 
 ## 5. Treat every egress path as opt-in
 
 All five outbound paths default OFF and several fail closed without a
-credential/topic. Enable only what you need, and confirm each is intended:
+credential/topic. Enable only what you need, and confirm each is intended
+(`config-check.sh` lists the ones that are on under `egress`):
 
 - VirusTotal (`PROPOLIS_VT_ENABLED`, honored only with a non-empty key)
 - Vendor abuse submitters AbuseIPDB / DShield / OTX / Spamhaus (`PROPOLIS_VENDOR_*_ENABLED`)

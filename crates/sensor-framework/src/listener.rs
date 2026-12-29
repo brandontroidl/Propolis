@@ -72,22 +72,40 @@ pub fn clamp_socket_buffers<S: std::os::fd::AsRawFd>(
 ) -> std::io::Result<()> {
     let value = libc::c_int::try_from(bytes)
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-    let fd = socket.as_raw_fd();
     for option in [libc::SO_RCVBUF, libc::SO_SNDBUF] {
-        // SAFETY: `fd` is the open socket `socket` borrows for this call, and the option value is
-        // a live `c_int` whose exact size is passed as its length.
-        let rc = unsafe {
-            libc::setsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                option,
-                (&raw const value).cast::<libc::c_void>(),
-                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-            )
-        };
-        if rc != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        set_buffer(socket, option, value)?;
+    }
+    Ok(())
+}
+
+/// What the accept loop asks the kernel to hold, per connection, of replies the peer has not
+/// acknowledged. The kernel stores twice this, so a full default listener (256 connections) can
+/// park at most 32 MiB here; left to autotune, one socket grows to `net.ipv4.tcp_wmem`'s maximum
+/// (4 MiB by default) and 64 peers that never read held 220 MB against a 256 MiB unit.
+///
+/// Only the send side: it is invisible to the peer. A fixed receive buffer is not, since it is the
+/// window the sensor advertises, so a handler that needs one sets it itself
+/// ([`clamp_socket_buffers`]).
+pub const SEND_BUFFER_BYTES: libc::c_int = 64 * 1024;
+
+fn set_buffer<S: std::os::fd::AsRawFd>(
+    socket: &S,
+    option: libc::c_int,
+    value: libc::c_int,
+) -> std::io::Result<()> {
+    // SAFETY: the fd is the open socket `socket` borrows for this call, and the option value is
+    // a live `c_int` whose exact size is passed as its length.
+    let rc = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            option,
+            (&raw const value).cast::<libc::c_void>(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -218,6 +236,13 @@ where
                     continue;
                 }
             };
+
+            // A connection served without the cap could hold megabytes no budget in the process
+            // sees, so one that cannot take it is not served.
+            if let Err(error) = set_buffer(&stream, libc::SO_SNDBUF, SEND_BUFFER_BYTES) {
+                tracing::warn!(%peer, %error, local = %bound_addr, "cannot cap the socket's send buffer; closing");
+                continue;
+            }
 
             let session_id = uuid::Uuid::now_v7();
             // The accepted socket's own local port. It cannot differ from the bound port on any
@@ -500,6 +525,54 @@ mod tests {
         };
         assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
         value
+    }
+
+    /// A peer that never reads: what the handler can write before it blocks is what the kernel
+    /// holds for that peer. Through the accept loop it is bounded; autotuned, it is megabytes.
+    #[tokio::test]
+    async fn a_peer_that_never_reads_can_park_only_the_capped_send_buffer() {
+        let bounds = ConnectionBounds {
+            read_timeout: Duration::from_secs(10),
+            idle_timeout: Duration::from_secs(10),
+            max_duration: Duration::from_secs(30),
+            max_captured_bytes: 1024,
+            max_concurrent: 4,
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let (addr, handle) = run_tcp_listener(
+            "127.0.0.1:0".parse().unwrap(),
+            bounds,
+            None,
+            move |mut stream, _peer, _session| {
+                let tx = tx.clone();
+                async move {
+                    use tokio::io::AsyncWriteExt;
+                    let option = socket_option(&stream, libc::SO_SNDBUF);
+                    let chunk = [b'x'; 4096];
+                    let mut parked = 0usize;
+                    while let Ok(Ok(n)) =
+                        tokio::time::timeout(Duration::from_millis(500), stream.write(&chunk)).await
+                    {
+                        parked += n;
+                    }
+                    tx.send((option, parked)).await.unwrap();
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        // The peer's own receive buffer is fixed small so that what is counted is this side's.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4096).unwrap();
+        let _client = socket.connect(addr).await.unwrap();
+        let (option, parked) = rx.recv().await.unwrap();
+        assert_eq!(option, 2 * SEND_BUFFER_BYTES);
+        assert!(
+            parked > 0 && parked < 512 * 1024,
+            "{parked} bytes were accepted for a peer that reads nothing"
+        );
+        handle.abort();
     }
 
     #[tokio::test]

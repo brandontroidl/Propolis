@@ -22,7 +22,7 @@ every daemon-level outbound path is opt-in and defaults off.
 ```mermaid
 flowchart LR
   subgraph S["Sensors: send nothing"]
-    SN["15 sensors + catch-all"]
+    SN["twelve sensors"]
   end
   subgraph D["Daemon: five opt-in paths, all off by default"]
     VT["1 VirusTotal lookups"]

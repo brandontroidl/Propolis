@@ -23,7 +23,8 @@
 # file, the binaries upgrade.sh installs against the deploy stamp, the watcher's env file, enabled
 # sensor units with no bind configured, unreadable env files, and an env file whose mode lets
 # another account read it; whether the daemon's database role can do more to the event
-# ledger than append to it; and, on a control plane with a gateway spool, each collector's spool
+# ledger than append to it; whether a running unit still has the broad syscall filter it shipped
+# with; which outbound paths propolis.env turns on; and, on a control plane with a gateway spool, each collector's spool
 # against PROPOLIS_SENSOR_LOGS (one the gateway acknowledges and the daemon never reads).
 #
 # NEVER MUTATES. It writes nothing outside a private temp directory it removes, restarts nothing,
@@ -1709,7 +1710,7 @@ check_spool_mounts() {
 # the posture the docs require; any other address carries the operator password across the network
 # in the clear unless something else terminates TLS in front of it, which only the operator knows.
 check_console_bind() {
-    local file="$ENV_DIR/propolis.env" bind host
+    local file="$ENV_DIR/propolis.env" bind host metrics="/metrics is unauthenticated (PROPOLIS_CONSOLE_METRICS_TOKEN is not set)"
     [ -e "$file" ] || return 0
     if [ ! -r "$file" ]; then
         global console-bind unknown "$file is not readable"
@@ -1724,8 +1725,110 @@ check_console_bind() {
     if is_loopback "$host"; then
         global console-bind ok "loopback ($(clean "$bind"))"
     else
+        if [ -n "$(read_env_var_in PROPOLIS_CONSOLE_METRICS_TOKEN "$file")" ]; then
+            metrics="the /metrics token does too"
+        fi
         global console-bind warn "$(clean "$bind") is not loopback"
-        finding warn "console-bind" "console-bind-routable" "PROPOLIS_CONSOLE_BIND in $file is $(clean "$bind"): the console speaks plain HTTP, so its password and session cookie cross the network in the clear and /metrics is unauthenticated, unless a TLS-terminating reverse proxy is the only way in"             "set PROPOLIS_CONSOLE_BIND=127.0.0.1:8080 in $file, front it with a TLS reverse proxy (docs/security/hardening-checklist.md section 4), then run: sudo systemctl restart propolis" manual
+        finding warn "console-bind" "console-bind-routable" "PROPOLIS_CONSOLE_BIND in $file is $(clean "$bind"): the console speaks plain HTTP, so its password and session cookie cross the network in the clear and $metrics, unless a TLS-terminating reverse proxy is the only way in"             "set PROPOLIS_CONSOLE_BIND=127.0.0.1:8080 in $file, front it with a TLS reverse proxy (docs/security/hardening-checklist.md section 4), then run: sudo systemctl restart propolis" manual
+    fi
+}
+
+# unit_filter_state UNIT: whether UNIT's effective SystemCallFilter= is still the broad list the
+# units ship with. Prints `broad`, `tight`, `none` (no allowlist at all) or `unknown`. It reads the
+# files systemd loaded, in its order (the unit, then its drop-ins) and by its rule: an empty
+# assignment discards what came before. `systemctl show` prints the list expanded to single
+# syscalls, where the group name this looks for no longer appears.
+unit_filter_state() {
+    local unit="$1" fragment dropins f line value state=none
+    fragment="$(sysq show -p FragmentPath --value "$unit")"
+    if [ -z "$fragment" ]; then printf 'unknown'; return; fi
+    dropins="$(sysq show -p DropInPaths --value "$unit")"
+    # shellcheck disable=SC2086 # DropInPaths is a space-separated list; unit paths hold no spaces
+    for f in "$fragment" $dropins; do
+        if [ ! -r "$f" ]; then printf 'unknown'; return; fi
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="$(trim "$line")"
+            case "$line" in SystemCallFilter=*) ;; *) continue ;; esac
+            value="$(trim "${line#SystemCallFilter=}")"
+            case "$value" in
+                '') state=none ;;
+                '~'*) ;;
+                *@system-service*) state=broad ;;
+                *) if [ "$state" = none ]; then state=tight; fi ;;
+            esac
+        done <"$f"
+    done
+    printf '%s' "$state"
+}
+
+# The units ship with @system-service minus @privileged and @resources, which admits far more than
+# any one daemon calls. Until a host replaces it with a list derived from its own trace, the
+# syscall sandbox is to be treated as absent, and nothing on the host said so.
+check_syscall_filter() {
+    local b unit broad=() seen=0 unread=0
+    [ "$SYSTEMCTL" -eq 1 ] || return 0
+    for b in "${INSTALL_BINS[@]}"; do
+        probe_unit "$b"
+        [ "${U_ACTIVE["$b"]}" = active ] || continue
+        unit="$b.service"
+        seen=$((seen + 1))
+        case "$(unit_filter_state "$unit")" in
+            broad | none) broad+=("$unit") ;;
+            unknown) unread=$((unread + 1)) ;;
+        esac
+    done
+    [ "$seen" -gt 0 ] || return 0
+    if [ "${#broad[@]}" -gt 0 ]; then
+        global syscall-filter warn "${#broad[@]} of $seen running units have the shipped placeholder filter"
+        finding warn "syscall-filter" "syscall-filter-broad" "the syscall filter of ${broad[*]} is the broad placeholder the units ship with (or absent): it is not a sandbox to rely on until it is narrowed to what each binary calls" \
+            "trace one unit under load, turn the trace into a drop-in with deploy/syscall-profile.sh and run it on one host in its EPERM mode for a day first: docs/security/hardening-checklist.md section 1" manual
+    elif [ "$unread" -gt 0 ]; then
+        global syscall-filter unknown "the unit files of $unread of $seen running units are not readable"
+    else
+        global syscall-filter ok "$seen running units have a narrowed filter"
+    fi
+}
+
+# Which outbound paths propolis.env turns on. Only the operator knows which are meant, so an
+# enabled path is listed and is not a finding. One that is switched on without its key is: the
+# daemon treats it as off (crates/propolis/src/config.rs), so it looks configured and sends nothing.
+check_egress() {
+    local file="$ENV_DIR/propolis.env" entry flag key name on=() keyless=() text
+    [ -e "$file" ] || return 0
+    if [ ! -r "$file" ]; then
+        global egress unknown "$file is not readable"
+        return
+    fi
+    for entry in \
+        "PROPOLIS_VT_ENABLED|PROPOLIS_VT_KEY|VirusTotal" \
+        "PROPOLIS_VENDOR_ABUSEIPDB_ENABLED|PROPOLIS_VENDOR_ABUSEIPDB_KEY|AbuseIPDB" \
+        "PROPOLIS_VENDOR_DSHIELD_ENABLED|PROPOLIS_VENDOR_DSHIELD_KEY|DShield" \
+        "PROPOLIS_VENDOR_OTX_ENABLED|PROPOLIS_VENDOR_OTX_KEY|OTX" \
+        "PROPOLIS_VENDOR_SPAMHAUS_ENABLED|PROPOLIS_VENDOR_SPAMHAUS_KEY|Spamhaus" \
+        "PROPOLIS_FETCH_ENABLED||malware fetcher" \
+        "PROPOLIS_CONSOLE_RDNS_ENABLED||reverse DNS"; do
+        IFS='|' read -r flag key name <<<"$entry"
+        # parse_bool_flag accepts `true` in any case and nothing else.
+        case "$(read_env_var_in "$flag" "$file")" in [Tt][Rr][Uu][Ee]) ;; *) continue ;; esac
+        if [ -n "$key" ] && [ -z "$(read_env_var_in "$key" "$file")" ]; then
+            keyless+=("$name")
+            finding warn "egress" "egress-keyless:$flag" "$flag is true in $file but $key is empty, so the daemon treats $name as off and sends nothing" \
+                "set $key in $file, or set $flag=false, then run: sudo systemctl restart propolis" manual
+        else
+            on+=("$name")
+        fi
+    done
+    if [ "${#on[@]}" -gt 0 ]; then
+        printf -v text '%s, ' "${on[@]}"
+        text="on: ${text%, }"
+    else
+        text="no enrichment or reporting path is on"
+    fi
+    if [ "${#keyless[@]}" -gt 0 ]; then
+        printf -v name '%s, ' "${keyless[@]}"
+        global egress warn "$text; on without a key: ${name%, }"
+    else
+        global egress ok "$text"
     fi
 }
 
@@ -2553,6 +2656,8 @@ check_alerting
 check_clock
 check_spool_mounts
 check_console_bind
+check_syscall_filter
+check_egress
 check_binaries
 check_intake_list
 check_gateway_spool

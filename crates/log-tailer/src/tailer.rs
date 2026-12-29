@@ -757,8 +757,14 @@ impl LogTailer {
     /// the file only grew since we last looked while still under the stable-window threshold -
     /// growth alone cannot explain a mismatch once the window has stabilized at exactly 256
     /// bytes on both sides, so a mismatch there is trusted as a real replacement.
+    ///
+    /// Only a stamp that does not say how many bytes it covers (a cursor from an older version),
+    /// or one taken on an empty file, needs the guess. With a recorded window the comparison is
+    /// over exactly those bytes, which appending never changes, so a mismatch is a replacement
+    /// at any size: a small log rotated and refilled past the read offset between two polls.
     fn maybe_false_positive_replaced(&self) -> bool {
-        self.last_known_size < FINGERPRINT_STABLE_SIZE
+        matches!(self.state.fingerprint_len, None | Some(0))
+            && self.last_known_size < FINGERPRINT_STABLE_SIZE
             && std::fs::metadata(&self.log_path)
                 .map(|m| m.len() > self.last_known_size)
                 .unwrap_or(false)

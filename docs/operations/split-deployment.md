@@ -770,8 +770,6 @@ Each of these is a defect or an unbuilt part of the split, not a setup mistake.
 - A line the shipper drops is logged and counted in the shipper's journal
   (`shipper: this cycle dropped lines the origin policy refuses for this log`) and nowhere else:
   it never reaches the control plane, so `propolis_events_rejected_total` does not see it.
-- `gateway` and `shipper` have no `--version`, and the deploy stamp records only `propolis` and
-  `console` (`deploy/deploy-stamp.sh`), so their installed build is not visible.
 - `propolis`, `console` and the sensors default to `info` when `RUST_LOG` is unset; every other
   binary logs only errors ([environment variables](../reference/environment-variables.md#rust_log)).
 

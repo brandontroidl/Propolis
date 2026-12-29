@@ -395,6 +395,7 @@ impl SubmissionRunner {
             // shape a report, and a pass over thousands of approved addresses that are nearly all
             // held by cooldown would otherwise run this query for every one of them.
             let mut protocol_labels: Option<HashMap<Category, Option<String>>> = None;
+            let mut first_established_seen: Option<Option<DateTime<Utc>>> = None;
 
             for adapter in &self.vendors {
                 let name = adapter.name();
@@ -475,16 +476,30 @@ impl SubmissionRunner {
                 } else {
                     None
                 };
-                let report = match build_report(ip, &current_score, labels, name, sighting) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        tracing::error!(
-                            %ip, vendor = %name, error = %e,
-                            "failed to build vendor report; skipping"
-                        );
-                        continue;
-                    }
+                let first_seen = match first_established_seen {
+                    Some(seen) => seen,
+                    None => match first_established(&self.pool, ip).await {
+                        Ok(seen) => *first_established_seen.insert(seen),
+                        Err(e) => {
+                            tracing::error!(
+                                %ip, error = %e,
+                                "first-connection lookup failed; skipping this poll"
+                            );
+                            break;
+                        }
+                    },
                 };
+                let report =
+                    match build_report(ip, &current_score, labels, name, sighting, first_seen) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            tracing::error!(
+                                %ip, vendor = %name, error = %e,
+                                "failed to build vendor report; skipping"
+                            );
+                            continue;
+                        }
+                    };
 
                 let key = idempotency_key(ip, name, today);
                 match insert_pending(&self.pool, ip, name, &key, &report).await {
@@ -665,6 +680,32 @@ async fn latest_sighting(pool: &PgPool, ip: IpAddr) -> Result<Option<Sighting>, 
     Ok(best)
 }
 
+/// The oldest established event per category: [`PROTOCOL_LABELS_SQL`]'s probe run backwards over
+/// the same index, so it too reads one row per category however long the address's history is.
+const FIRST_ESTABLISHED_SQL: &str = "\
+    SELECT min(l.observed_at) \
+    FROM unnest(enum_range(NULL::category_enum)) AS c(category) \
+    CROSS JOIN LATERAL ( \
+        SELECT e.source_ip, e.category AS cat, e.observed_at \
+        FROM event e \
+        WHERE (e.source_ip, e.category) <= ($1::inet, c.category) AND e.protocol = 'tcp' \
+        ORDER BY e.source_ip DESC, e.category DESC, e.observed_at LIMIT 1 \
+    ) l \
+    WHERE l.source_ip = $1::inet AND l.cat = c.category";
+
+/// When this address first completed a TCP connection, or `None` if it never has. A report quotes
+/// this and not `ip_score.first_seen`, which is the first sighting of any kind: a datagram under a
+/// forged source can open the row, and would then date an accusation it is no evidence for.
+async fn first_established(
+    pool: &PgPool,
+    ip: IpAddr,
+) -> Result<Option<DateTime<Utc>>, SubmitError> {
+    Ok(sqlx::query_scalar(FIRST_ESTABLISHED_SQL)
+        .bind(ip.to_string())
+        .fetch_one(pool)
+        .await?)
+}
+
 /// Resolve the vendor-specific category codes for `(protocol_label,
 /// category)` by the adapter's own name. See the module doc comment's
 /// "Vendor-name dispatch".
@@ -690,6 +731,7 @@ fn build_report(
     protocol_labels: &HashMap<Category, Option<String>>,
     vendor_name: &str,
     sighting: Option<Sighting>,
+    first_established: Option<DateTime<Utc>>,
 ) -> Result<VendorReport, SubmitError> {
     // Deserializing into `Category`-keyed values (rather than the private
     // `core_scoring::scoring::engine::CategoryStat`) validates every key as
@@ -714,19 +756,6 @@ fn build_report(
         }
     }
 
-    let comment = format!(
-        "propolis: {ip} - {} event(s) across {} categor{} since {}, current score {}",
-        // Completed connections only. `event_count` also counts every datagram that named the
-        // address, and anyone can send those.
-        current_score.established_event_count,
-        breakdown.len(),
-        if breakdown.len() == 1 { "y" } else { "ies" },
-        current_score.first_seen.to_rfc3339(),
-        // Round for the human-facing comment: the raw Decimal carries ~26 digits, which reads as a
-        // bug on a public OTX pulse. One decimal place is ample for a 0-100 score.
-        current_score.raw_score.round_dp(1),
-    );
-
     // The end of the window is what a vendor is told the attack time was. It is the address's
     // last established sighting, never `last_seen`, which a datagram under a forged source moves.
     // An address the gate passed always has one; `last_seen` stands in only for a row that
@@ -734,11 +763,28 @@ fn build_report(
     let last_established = current_score
         .established_last_seen
         .unwrap_or(current_score.last_seen);
+    // The start is held to the same rule. With no established event to read it from, the window
+    // is the single instant above rather than a start a datagram may have set.
+    let first_established = first_established.unwrap_or(last_established);
+
+    let comment = format!(
+        "propolis: {ip} - {} event(s) across {} categor{} since {}, current score {}",
+        // Completed connections only. `event_count` also counts every datagram that named the
+        // address, and anyone can send those.
+        current_score.established_event_count,
+        breakdown.len(),
+        if breakdown.len() == 1 { "y" } else { "ies" },
+        first_established.to_rfc3339(),
+        // Round for the human-facing comment: the raw Decimal carries ~26 digits, which reads as a
+        // bug on a public OTX pulse. One decimal place is ample for a 0-100 score.
+        current_score.raw_score.round_dp(1),
+    );
+
     Ok(VendorReport {
         source_ip: ip,
         categories,
         comment,
-        evidence_window: (current_score.first_seen, last_established),
+        evidence_window: (first_established, last_established),
         sighting,
     })
 }
@@ -1099,33 +1145,50 @@ mod tests {
             .await
             .unwrap();
         for ip in ["198.51.100.7", "10.1.5.5"] {
-            let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "EXPLAIN {PROTOCOL_LABELS_SQL}"
-            )))
+            for sql in [PROTOCOL_LABELS_SQL, FIRST_ESTABLISHED_SQL] {
+                let plan: Vec<String> =
+                    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+                        .bind(ip)
+                        .fetch_all(&mut *conn)
+                        .await
+                        .unwrap();
+                let plan = plan.join("\n");
+                assert!(
+                    !plan.contains("Sort"),
+                    "the lookup must not sort the address's events ({ip}):\n{plan}"
+                );
+                assert!(
+                    !plan.contains("event_observed_at_idx"),
+                    "the lookup must not walk the observed_at index ({ip}):\n{plan}"
+                );
+                // Half the ledger's datagrams name the heavy address, in a category it has no
+                // connection in, and the rest name addresses that sort after it. Read from the index
+                // of every event the probe would step over them all.
+                assert!(
+                    plan.contains("event_source_category_tcp_idx")
+                        && !plan.contains("event_source_category_observed_idx"),
+                    "the lookup must probe the index of established events ({ip}):\n{plan}"
+                );
+                assert!(
+                    plan.contains("Limit"),
+                    "the lookup must take one row per category ({ip}):\n{plan}"
+                );
+            }
+        }
+        // The backward probe agrees with the plain definition over the same rows.
+        for ip in ["198.51.100.7", "10.1.5.5"] {
+            let oldest: Option<DateTime<Utc>> = sqlx::query_scalar(
+                "SELECT min(observed_at) FROM event WHERE source_ip = $1::inet AND protocol = 'tcp'",
+            )
             .bind(ip)
-            .fetch_all(&mut *conn)
+            .fetch_one(&mut *conn)
             .await
             .unwrap();
-            let plan = plan.join("\n");
-            assert!(
-                !plan.contains("Sort"),
-                "the lookup must not sort the address's events ({ip}):\n{plan}"
-            );
-            assert!(
-                !plan.contains("event_observed_at_idx"),
-                "the lookup must not walk the observed_at index ({ip}):\n{plan}"
-            );
-            // Half the ledger's datagrams name the heavy address, in a category it has no
-            // connection in, and the rest name addresses that sort after it. Read from the index
-            // of every event the probe would step over them all.
-            assert!(
-                plan.contains("event_source_category_tcp_idx")
-                    && !plan.contains("event_source_category_observed_idx"),
-                "the lookup must probe the index of established events ({ip}):\n{plan}"
-            );
-            assert!(
-                plan.contains("Limit"),
-                "the lookup must take one row per category ({ip}):\n{plan}"
+            assert!(oldest.is_some(), "{ip}");
+            assert_eq!(
+                first_established(&pool, ip.parse().unwrap()).await.unwrap(),
+                oldest,
+                "{ip}"
             );
         }
 

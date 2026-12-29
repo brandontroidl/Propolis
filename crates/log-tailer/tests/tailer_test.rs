@@ -125,6 +125,55 @@ fn growing_small_file_does_not_falsely_reset_replaced() {
     );
 }
 
+/// A log under 256 bytes that is rotated and refilled past the read offset between two polls has
+/// only grown, by size. The recorded window tells it from appending: its bytes changed.
+#[test]
+fn a_small_log_rotated_and_refilled_past_the_offset_is_read_from_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_path = dir.path().join("events.jsonl");
+    std::fs::write(&log_path, "old-1\nold-2\n").unwrap();
+    let mut tailer = LogTailer::new(log_path.clone(), dir.path().join("cursors"));
+    assert_eq!(tailer.read_batch(10), vec!["old-1", "old-2"]);
+    tailer.commit_batch();
+
+    // copytruncate, then a burst longer than what was there, all before the next poll.
+    std::fs::copy(&log_path, dir.path().join("events.jsonl.1")).unwrap();
+    std::fs::write(&log_path, "new-1\nnew-2\nnew-3\n").unwrap();
+    assert_eq!(tailer.read_batch(10), vec!["new-1", "new-2", "new-3"]);
+    tailer.commit_batch();
+
+    // The same with the rotated copy already gone.
+    std::fs::remove_file(dir.path().join("events.jsonl.1")).unwrap();
+    std::fs::write(&log_path, "third-1\nthird-2\nthird-3\nthird-4\n").unwrap();
+    assert_eq!(
+        tailer.read_batch(10),
+        vec!["third-1", "third-2", "third-3", "third-4"]
+    );
+}
+
+/// A log that was empty when first seen has a stamp over no bytes, which matches nothing. Its first
+/// lines are growth, not a rotation: read once, with no loss reported.
+#[test]
+fn a_log_that_was_empty_when_first_seen_is_growth_when_it_fills() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_path = dir.path().join("events.jsonl");
+    std::fs::write(&log_path, "").unwrap();
+    let mut tailer = LogTailer::new(log_path.clone(), dir.path().join("cursors"));
+    assert!(tailer.read_batch(10).is_empty());
+    append(&log_path, "a\n");
+    assert_eq!(tailer.read_batch(10), vec!["a"]);
+    append(&log_path, "b\n");
+    assert_eq!(tailer.read_batch(10), vec!["b"]);
+    assert_eq!(tailer.rotation_loss().events, 0);
+
+    // The same when the lines arrive before this tailer's first poll, so it never saw the size.
+    std::fs::write(&log_path, "").unwrap();
+    let mut tailer = LogTailer::new(log_path.clone(), dir.path().join("cursors-2"));
+    append(&log_path, "c\n");
+    assert_eq!(tailer.read_batch(10), vec!["c"]);
+    assert_eq!(tailer.rotation_loss().events, 0);
+}
+
 /// A genuine same-size in-place content swap (not merely growth) must still reset to offset 0,
 /// matching the design doc's stated `Replaced` handling. Distinguishes the false-positive
 /// suppression above from actually ignoring real replacement.

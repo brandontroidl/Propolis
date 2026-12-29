@@ -41,7 +41,5 @@ inferred from a green test run.
 ## Changelog
 
 Release notes are maintained in [../history/changelog.md](../history/changelog.md).
-As of this writing the changelog is a single undated `## Unreleased` section and
-is **not** version-partitioned - it does not map entries to `v0.1.0` versus later
-work, and does not yet list the post-tag V12 operator-console interface. Cutting
-a release includes moving `Unreleased` entries under a dated version heading.
+It has a dated `## 1.0.0` section holding everything since `v0.1.0`, which was never partitioned
+by version, and an `## Unreleased` section for work since. Cutting a release includes moving `Unreleased` entries under a dated version heading.

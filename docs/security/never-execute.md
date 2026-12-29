@@ -54,21 +54,13 @@ than shipping.
 | (tftp) | `crates/sensor-tftp/tests/integration.rs#never_exec_static_check` |
 | (mqtt) | `crates/sensor-mqtt/tests/integration.rs#never_exec_static_check` |
 | (dns) | `crates/sensor-dns/tests/integration.rs#never_exec_static_check` |
+| (catchall) | `crates/sensor-catchall/tests/integration.rs#never_exec_static_check` |
 
 The SSH test is broader than its own crate: it walks **both** `sensor-ssh/src`
 and `sensor-framework/src` (`crates/sensor-ssh/tests/shell_test.rs#never_exec_static_check`). The `FakeFs`/`FakeShell`
 implementations - the highest-priority surfaces for this guarantee - moved into
 `sensor-framework`, so the check follows the code wherever it lives rather than
 guarding a fixed crate.
-
-### Coverage gap
-
-`sensor-catchall` has an `integration.rs` but no `never_exec_static_check`, so
-nine sensor tests plus the SSH test's framework coverage make ten. The
-whole-workspace grep above still shows `sensor-catchall`'s source is clean; only
-the per-crate regression guard is absent for it. [inferred] Adding the guard to
-`sensor-catchall` would close the asymmetry. See
-[residual-risks.md](residual-risks.md).
 
 ## Reinforcing controls
 

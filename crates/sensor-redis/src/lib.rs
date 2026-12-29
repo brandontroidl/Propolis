@@ -13,11 +13,33 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use sensor_framework::listener::clamp_socket_buffers;
 use sensor_framework::{
     CaptureMemoryBudget, ConnectionBounds, EventEmitter, TlsServer, WanResolver, run_tcp_listener,
     run_tls_listener,
 };
+use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
+
+/// Asked of the kernel for each direction of a session's socket; it stores twice this. A session
+/// blocked writing to a peer that never reads has stopped reading too, so what that peer keeps
+/// sending waits in the kernel, charged to the unit's cgroup and outside the pool. At 32 KiB a
+/// direction 512 sessions cost at most 32 MiB plus a segment each. A SET as large as a session may
+/// store still arrives, at the window this leaves. The same figure, for the same reason, as
+/// sensor-mqtt and the FTP control channel.
+const SOCKET_BUFFER_BYTES: u32 = 16 * 1024;
+
+/// Fix the accepted socket's kernel buffers before the first read. False when that failed: the
+/// connection is dropped, since serving it would reopen the queue no budget sees.
+fn clamped(stream: &TcpStream, peer: SocketAddr) -> bool {
+    match clamp_socket_buffers(stream, SOCKET_BUFFER_BYTES) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%peer, %error, "sensor-redis: cannot cap the socket's buffers; closing");
+            false
+        }
+    }
+}
 
 /// Start the Redis honeypot server on `addr` (use `:0` for an ephemeral port - every test in
 /// `tests/integration.rs` relies on this), appending events to `log_path`. `wan_resolver` maps the
@@ -50,6 +72,9 @@ pub async fn start_test_server(
             let bounds = bounds.clone();
             let pool = pool.clone();
             async move {
+                if !clamped(&stream, peer) {
+                    return;
+                }
                 handler::handle_connection(
                     stream,
                     peer,
@@ -96,6 +121,9 @@ pub async fn start_test_server_tls(
             let bounds = bounds.clone();
             let pool = pool.clone();
             async move {
+                if !clamped(stream.get_ref().0, peer) {
+                    return;
+                }
                 handler::handle_connection(
                     stream,
                     peer,

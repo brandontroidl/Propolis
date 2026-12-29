@@ -1090,6 +1090,15 @@ async fn a_report_gives_the_last_connection_and_its_labels_whatever_datagrams_fo
             .unwrap();
     }
     append_event(&pool, dns_datagram(named)).await.unwrap();
+    // As if a datagram had opened the row a month before the address ever connected.
+    sqlx::query(
+        "UPDATE ip_score SET first_seen = first_seen - interval '30 days' \
+         WHERE source_ip = $1::inet",
+    )
+    .bind(named)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let vendor = MockVendor::new("abuseipdb");
     let runner = SubmissionRunner::new(
@@ -1111,6 +1120,20 @@ async fn a_report_gives_the_last_connection_and_its_labels_whatever_datagrams_fo
         report.evidence_window.1
     );
     assert_eq!(report.evidence_window.1, expected.evidence_window.1);
+    // The start is the first connection too, in the window and in the public comment.
+    assert!(
+        (report.evidence_window.0 - base).num_milliseconds().abs() < 1,
+        "the report starts at {}, not at the first connection {base}",
+        report.evidence_window.0
+    );
+    assert!(
+        report.comment.contains(&format!(
+            " since {},",
+            report.evidence_window.0.to_rfc3339()
+        )),
+        "{}",
+        report.comment
+    );
     assert_eq!(
         report.categories, expected.categories,
         "the datagram's `dns` label must not replace what the SSH session showed"

@@ -129,7 +129,7 @@ is not reserved. The `review` crate's `test-public-ranges` feature
 Counted by `#[test]` / `#[tokio::test]` / `#[sqlx::test]` attributes. "Unit" = under
 `crates/<c>/src/` (`#[cfg(test)]`); "integration" = under `crates/<c>/tests/`.
 
-- **Total: 5325 test functions** (3076 unit + 2249 integration).
+- **Total: 5328 test functions** (3076 unit + 2252 integration).
 - **DB-backed (`sqlx::test`): 585** - console 272, review 156, core-scoring 53, intake 45, propolis 26, feed 23, fleet 10. These provision a fresh database per test.
 - **Ignored: exactly 3.** `live_forward_confirmed_reverse_lookup_of_a_stable_public_ip`
   in `crates/console/src/rdns.rs`, a live reverse-lookup test `#[ignore]`d so the
@@ -172,7 +172,7 @@ Per-crate breakdown:
 | log-format | 0 | 15 | format, no_stock_fmt, process |
 | log-tailer | 7 | 90 | copytruncate_drain_test, cursor_test, cursorless_test, tailer_test |
 | propolis | 204 | 61 | capture_to_console, coverage, db_roles, docs_agreement, logging, migrate_cli, production_features, restore_rehearsal, retention_deploy, shadow_diff, shell_explain, smoke_test, ssh_capture_to_console, summary_intake, volume_listing |
-| provision-certs | 0 | 21 | provision |
+| provision-certs | 0 | 24 | collector_scripts, provision |
 | review | 237 | 170 | allowlist_test, attack_test, campaign_replica_test, campaign_test, cli_test, fetcher_proxy_test, fetcher_schema_test, fetcher_trust_store_test, gatekeeper_test, queue_test, submit_test, vendor_test, virustotal_upload_filter_test, volume_test |
 | sensor-adb | 54 | 48 | arrival, env_strict, integration, session_memory_limit, shell_cost, shutdown_tracking |
 | sensor-catchall | 18 | 14 | arrival, env_strict, integration, udp_budget |
@@ -190,7 +190,7 @@ Per-crate breakdown:
 | sensor-wire | 33 | 0 | - |
 | shipper | 6 | 40 | acceptance, audit_regressions, batcher, config, end_to_end, logging, stalled_gateway |
 | watch | 16 | 23 | config, read_only, status, stream |
-| **Total** | **3076** | **2249** | |
+| **Total** | **3076** | **2252** | |
 
 ### Test styles by layer
 

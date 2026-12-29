@@ -39,9 +39,8 @@
 #     gateway's server certificate - read-only from this unit's perspective.
 #   - /var/lib/propolis/shipper, owned by propolis-shipper (cursor + state bookkeeping).
 #   - the built binary at /usr/local/bin/shipper (crates/shipper, bin target "shipper").
-# No script creates the user, group memberships, directory, env file or certificates, and
-# deploy/install.sh does not install the binary; docs/operations/split-deployment.md gives the
-# steps, including upgrading a collector without deploy/upgrade.sh.
+# deploy/install.sh --role collector creates the user, its groups, the directories and the binary;
+# deploy/collector-join.sh installs the certificates and the env file.
 
 [Unit]
 OnFailure=propolis-alert@%n.service

@@ -46,6 +46,9 @@
 
 ### Added
 
+- **Two scripts set up a collector** - `deploy/collector-bundle.sh` on the control plane packs a new
+  site's certificates and settings, and `deploy/collector-join.sh` checks the new host, installs them,
+  and waits for the gateway to acknowledge a batch.
 - **Canary credentials** - made-up passwords in `/.env`, the fake shell's history and `/root/.my.cnf`.
   A login with one, on any sensor or site sharing `PROPOLIS_CANARY_KEY`, records where it was planted
   and which address was shown it. Passwords are still never stored. Off until the key is set

@@ -129,6 +129,47 @@ port only.
 The collector ids are the names you give `provision-certs` (`sao-paulo`, `dallas`, `new-york`,
 `miami`); see [step 2](#2-create-the-certificates).
 
+## The short way
+
+Two scripts do steps 2 to 4 for a site that should run the same sensors as the control plane's host.
+The numbered steps below are the same work by hand, and explain each setting.
+
+**1. Control plane, once.** Turn the existing host into one; its own sensors keep running and stay in
+`PROPOLIS_SENSOR_LOGS`:
+
+```sh
+cargo build --release --workspace --locked
+sudo deploy/install.sh --role control-plane
+sudo deploy/collector-bundle.sh --gateway 203.0.113.10:9443 dallas
+```
+
+The address is this host's own, as the collectors reach it. The first run creates the CA and prints
+the two commands that install the gateway's certificates. Run them, fill in `gateway.env`
+([step 3.3](#3-set-up-the-control-plane)), and `sudo systemctl enable --now gateway`.
+
+**2. Control plane, per site.** Run `collector-bundle.sh` with each id, and add its line to
+`PROPOLIS_SENSOR_LOGS`, which it prints. Then `sudo systemctl restart propolis`.
+
+**3. Each collector.** Move the host's own SSH server off port 22 first, log in on the new port, and
+clone and build the repository. Then, with the bundle copied over:
+
+```sh
+sudo deploy/install.sh --role collector
+sudo deploy/collector-join.sh --check dallas.tar
+sudo deploy/collector-join.sh dallas.tar
+```
+
+`--check` changes nothing. It stops if another program holds a sensor's port, if the gateway does not
+answer, or if the host is behind NAT and `--public-ip` was not given. The second command installs,
+starts everything and returns when the gateway has acknowledged a new batch
+(`deploy/collector-join.sh#acked`).
+
+The bundle copies the env file of every sensor enabled on the control plane's host, without what
+belongs to that host: its WAN maps, hostname, proxy settings and addresses. It carries
+`canary.env` as well, so the sites recognise each other's [canaries](canaries.md). It never reads
+`propolis.env` and refuses a sensor env file that holds a central secret. It holds the collector's
+private key: send it over SSH, and delete it and the key on both hosts once the site has joined.
+
 ## 1. Build and install the binaries
 
 Build and install on both hosts as for a single host ([installation](installation.md)).
@@ -166,8 +207,8 @@ Choose two names:
 - A **collector id**, made of letters, digits and hyphens, for example `collector-01`. The tool
   accepts more (`crates/provision-certs/src/lib.rs#is_safe_path_component`), but the control
   plane's `PROPOLIS_SENSOR_LOGS` splits its entries on `,`, so an id containing one cannot be
-  listed there (`crates/propolis/src/config.rs#parse_sensor_logs`), and the ids `ca` and
-  `gateway` overwrite files the same run writes.
+  listed there (`crates/propolis/src/config.rs#parse_sensor_logs`). The ids `ca` and `gateway`
+  are refused.
 - A **gateway name** for the gateway's certificate, for example `gateway.example.internal`. The
   shipper checks the certificate against this name but dials an address, so the name does not have
   to resolve in DNS (`crates/shipper/src/client.rs#ShipperClient::connect`).
@@ -346,8 +387,8 @@ files expect it to match the shipper's. Then:
    ```
 
 2. Copy the collector's three files from the control plane, where only root can read them, then
-   delete the collector's key there; the `&&` deletes it only if the copy succeeded, since it cannot
-   be issued again under the same CA. The collector never needs `gateway.key`. On the control
+   delete the collector's key there; the `&&` deletes it only if the copy succeeded, since replacing
+   it means [revoking](#adding-and-revoking-a-collector) the certificate and issuing another. The collector never needs `gateway.key`. On the control
    plane, with `collector` standing for the collector's SSH address:
 
    ```sh
@@ -587,7 +628,9 @@ install and restart as root exactly as above.
 
 ### Rotating certificates
 
-The certificates never expire, so rotation is a response to a leaked key. Create a new set as in
+The certificates never expire, so rotation is a response to a leaked key. For one collector's key,
+revoke it and issue the same id again ([adding and revoking](#adding-and-revoking-a-collector)); the
+rest of this section is for a leaked `ca.key` or `gateway.key`. Create a new set in a new directory as in
 step 2 with the **same** collector id, install the new files on both hosts as in steps 3.2 and 4.2
 (including deleting the new `collector-01.key` from `/root/propolis-certs` once it is on the
 collector), and restart `gateway.service` and `shipper.service`: each reads its certificates only
@@ -605,9 +648,8 @@ logs `shipper: this collector's chain has diverged from the gateway's` and exits
 (`crates/shipper/src/client.rs#ship_cycle`, `crates/shipper/src/main.rs#run_ship_loop`). There are
 two ways out:
 
-- Give the rebuilt collector a new id: run step 2 with the new id, install the new `ca.crt`,
-  `gateway.crt` and `gateway.key` on the control plane (step 3.2) and restart `gateway.service`,
-  replace the old `PROPOLIS_SENSOR_LOGS` entry with the new id's spool path and restart
+- Give the rebuilt collector a new id: issue it with `--add-collector`, revoke the old one
+  ([adding and revoking](#adding-and-revoking-a-collector)), replace the old `PROPOLIS_SENSOR_LOGS` entry with the new id's spool path and restart
   `propolis.service`, then set `PROPOLIS_COLLECTOR_ID` to the new id in the capturing sensors'
   env files (step 4) and set up the collector from step 4.2 with the new id. The old id's
   `sensor_stats` rows stay behind: `/metrics` goes on publishing them beside the new id's, for

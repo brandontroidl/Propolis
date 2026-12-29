@@ -9,7 +9,7 @@ use std::time::Duration;
 use collector_wire::ack::{ACK_LEN, Ack, AckReason, AckStatus, decode_ack};
 use collector_wire::frame::{Batch, encode_frame};
 use collector_wire::hash::ZERO_HASH;
-use collector_wire::tls::{client_config, server_config};
+use collector_wire::tls::{client_config, server_config, server_config_with_crl};
 use gateway::{BatchSink, serve};
 use sensor_framework::ConnectionBounds;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -149,4 +149,110 @@ async fn a_client_with_no_certificate_never_gets_an_ack() {
             );
         }
     }
+}
+
+/// A gateway on the files in `dir`, revocation list included, as the installed one is.
+async fn start_gateway_from(dir: &std::path::Path) -> SocketAddr {
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    let tls = server_config_with_crl(
+        &read("ca.crt"),
+        &read("gateway.crt"),
+        &read("gateway.key"),
+        Some(&read("ca.crl")),
+    )
+    .unwrap();
+    let (addr, _handle) = serve(
+        "127.0.0.1:0".parse().unwrap(),
+        tls,
+        test_bounds(),
+        Arc::new(StubSink),
+    )
+    .await
+    .unwrap();
+    addr
+}
+
+/// Whether a collector holding this pair gets a batch acknowledged. In TLS 1.3 the client's own
+/// handshake can finish before the gateway refuses its certificate, so only the ack is proof.
+async fn acknowledged(addr: SocketAddr, ca: &[u8], cert: &[u8], key: &[u8]) -> bool {
+    let connector = TlsConnector::from(client_config(ca, cert, key).unwrap());
+    let tcp = TcpStream::connect(addr).await.unwrap();
+    let domain = ServerName::try_from(GATEWAY_DNS).unwrap();
+    let Ok(mut stream) = connector.connect(domain, tcp).await else {
+        return false;
+    };
+    let frame = encode_frame(&Batch::new(1, ZERO_HASH, vec![b"{\"x\":1}".to_vec()]));
+    let mut wire = (frame.len() as u32).to_be_bytes().to_vec();
+    wire.extend_from_slice(&frame);
+    if stream.write_all(&wire).await.is_err() || stream.flush().await.is_err() {
+        return false;
+    }
+    let mut ack = [0u8; ACK_LEN];
+    matches!(
+        tokio::time::timeout(Duration::from_secs(3), stream.read_exact(&mut ack)).await,
+        Ok(Ok(_))
+    )
+}
+
+/// The life of a fleet on one CA: add a collector, cut one off, let it back in under its old name.
+/// Nobody else's files change at any step.
+#[tokio::test]
+async fn one_collector_is_added_revoked_and_reissued_without_touching_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    provision_certs::provision_collectors(d, GATEWAY_DNS, &["dallas", "miami"]).unwrap();
+    let read = |name: &str| std::fs::read(d.join(name)).unwrap();
+    let pair = |id: &str| (read(&format!("{id}.crt")), read(&format!("{id}.key")));
+    let ca = read("ca.crt");
+    let (dallas, miami) = (pair("dallas"), pair("miami"));
+
+    let addr = start_gateway_from(d).await;
+    assert!(acknowledged(addr, &ca, &dallas.0, &dallas.1).await);
+
+    // Added later: the gateway already running accepts it, with nothing reinstalled.
+    provision_certs::add_collectors(d, &["new-york"]).unwrap();
+    let new_york = pair("new-york");
+    assert!(acknowledged(addr, &ca, &new_york.0, &new_york.1).await);
+    assert_eq!(read("ca.crt"), ca);
+
+    provision_certs::revoke_collectors(d, &["dallas"]).unwrap();
+    let addr = start_gateway_from(d).await;
+    assert!(!acknowledged(addr, &ca, &dallas.0, &dallas.1).await);
+    assert!(acknowledged(addr, &ca, &miami.0, &miami.1).await);
+    assert!(acknowledged(addr, &ca, &new_york.0, &new_york.1).await);
+
+    // The same name again: the new certificate works, the revoked one still does not, and a
+    // second revocation keeps the first on the list.
+    provision_certs::add_collectors(d, &["dallas"]).unwrap();
+    let again = pair("dallas");
+    provision_certs::revoke_collectors(d, &["miami"]).unwrap();
+    let addr = start_gateway_from(d).await;
+    assert!(acknowledged(addr, &ca, &again.0, &again.1).await);
+    assert!(!acknowledged(addr, &ca, &dallas.0, &dallas.1).await);
+    assert!(!acknowledged(addr, &ca, &miami.0, &miami.1).await);
+}
+
+/// A list that says nothing about a certificate is not a pass.
+#[tokio::test]
+async fn a_revocation_list_from_another_ca_refuses_everyone_and_an_empty_file_is_an_error() {
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let d = dir.path();
+    provision_certs::provision(d, GATEWAY_DNS, "dallas").unwrap();
+    provision_certs::provision(other.path(), GATEWAY_DNS, "x").unwrap();
+    std::fs::copy(other.path().join("ca.crl"), d.join("ca.crl")).unwrap();
+    let read = |name: &str| std::fs::read(d.join(name)).unwrap();
+    let addr = start_gateway_from(d).await;
+    assert!(
+        !acknowledged(
+            addr,
+            &read("ca.crt"),
+            &read("dallas.crt"),
+            &read("dallas.key")
+        )
+        .await
+    );
+
+    let (ca, crt, key) = (read("ca.crt"), read("gateway.crt"), read("gateway.key"));
+    assert!(server_config_with_crl(&ca, &crt, &key, Some(b"")).is_err());
+    assert!(server_config_with_crl(&ca, &crt, &key, Some(b"not a list")).is_err());
 }

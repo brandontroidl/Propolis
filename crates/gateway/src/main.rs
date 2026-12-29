@@ -74,7 +74,29 @@ async fn main() {
         }
     };
 
-    let tls = match collector_wire::tls::server_config(&ca_pem, &cert_pem, &key_pem) {
+    // Configured and unreadable is refused, not skipped: starting without the list would let a
+    // revoked collector back in.
+    let crl_pem = match &config.crl_path {
+        None => None,
+        Some(path) => match std::fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) => {
+                tracing::error!(
+                    path = %path.display(),
+                    error = %e,
+                    "gateway: failed to read the revocation list; refusing to start"
+                );
+                std::process::exit(1);
+            }
+        },
+    };
+
+    let tls = match collector_wire::tls::server_config_with_crl(
+        &ca_pem,
+        &cert_pem,
+        &key_pem,
+        crl_pem.as_deref(),
+    ) {
         Ok(cfg) => cfg,
         Err(e) => {
             tracing::error!(error = %e, "gateway: failed to build TLS server config; refusing to start");
@@ -97,7 +119,7 @@ async fn main() {
         }
     };
 
-    tracing::info!(local = %bound, "gateway: listening");
+    tracing::info!(local = %bound, revocation_list = config.crl_path.is_some(), "gateway: listening");
 
     shutdown_signal().await;
     tracing::info!("gateway: shutdown signal received; stopping");

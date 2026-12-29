@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair,
+    BasicConstraints, CertificateParams, CertificateRevocationListParams, DistinguishedName,
+    DnType, IsCa, Issuer, KeyIdMethod, KeyPair, RevokedCertParams, SerialNumber,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +24,20 @@ pub enum ProvisionError {
     DuplicateCollectorId(String),
     #[error("at least one collector id is required")]
     NoCollectors,
+    #[error(
+        "{0} already holds a CA; use --add-collector to issue under it (a new CA would cut off every collector)"
+    )]
+    CaExists(PathBuf),
+    #[error(
+        "{0} holds no usable CA (ca.crt and its ca.key); a CA made before the key was kept cannot be extended"
+    )]
+    NoCa(PathBuf),
+    #[error("collector {0:?} already has a certificate here; revoke it first to replace it")]
+    CollectorExists(String),
+    #[error("collector {0:?} has no certificate here to revoke")]
+    UnknownCollector(String),
+    #[error("cannot read a certificate: {0}")]
+    Certificate(#[from] collector_wire::tls::TlsError),
     #[error("sensor name is not a safe filename component: {0:?}")]
     InvalidSensorName(String),
     #[error("certificate generation failed: {0}")]
@@ -88,48 +103,38 @@ fn is_safe_path_component(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+/// Where a revoked collector's certificate is kept, under the CA's directory. The revocation list
+/// is rebuilt from these files, so they are the record of what was revoked.
+const REVOKED_DIR: &str = "revoked";
+
 /// Mint a private CA, a gateway server leaf (SAN = `gateway_dns`), and a collector
-/// client leaf (CN = `collector_id`) signed by that CA, writing all five PEM files
-/// into `out`. Key files (`gateway.key`, `<collector_id>.key`) are written `0600`.
+/// client leaf (CN = `collector_id`) signed by that CA, writing the PEM files
+/// into `out`. Key files (`ca.key`, `gateway.key`, `<collector_id>.key`) are written `0600`.
 pub fn provision(out: &Path, gateway_dns: &str, collector_id: &str) -> Result<(), ProvisionError> {
     provision_collectors(out, gateway_dns, &[collector_id])
 }
 
 /// Like [`provision`], for a fleet: one CA and one gateway leaf, then a client leaf for each id in
-/// `collector_ids`. The CA key is still never written, so all collectors that will ever trust this
-/// CA have to be named in this one call; adding or cutting off a collector later means minting a
-/// new CA and reinstalling the files on every host. Every id is checked before the first file is
+/// `collector_ids`, and an empty revocation list. The CA's key is kept in `out` as `ca.key` so that
+/// [`add_collectors`] and [`revoke_collectors`] can work later without touching any other host;
+/// whoever reads it can enrol a collector, so it stays with `out` and is never installed anywhere.
+/// Refuses a directory that already holds a CA key. Every id is checked before the first file is
 /// written, so a bad id leaves `out` untouched.
 pub fn provision_collectors(
     out: &Path,
     gateway_dns: &str,
     collector_ids: &[&str],
 ) -> Result<(), ProvisionError> {
-    if collector_ids.is_empty() {
-        return Err(ProvisionError::NoCollectors);
-    }
-    for (i, id) in collector_ids.iter().enumerate() {
-        if !is_safe_path_component(id) {
-            return Err(ProvisionError::InvalidCollectorId((*id).to_string()));
-        }
-        // `<id>.crt` / `<id>.key` must not land on the CA's or the gateway's own files.
-        if matches!(*id, "ca" | "gateway") {
-            return Err(ProvisionError::ReservedCollectorId((*id).to_string()));
-        }
-        if collector_ids[..i].contains(id) {
-            return Err(ProvisionError::DuplicateCollectorId((*id).to_string()));
-        }
+    check_collector_ids(collector_ids)?;
+    if out.join("ca.key").exists() {
+        return Err(ProvisionError::CaExists(out.to_path_buf()));
     }
 
     let ca_key = KeyPair::generate()?;
-    let mut ca_params = CertificateParams::new(Vec::<String>::new())?;
-    ca_params.distinguished_name = DistinguishedName::new();
-    ca_params
-        .distinguished_name
-        .push(DnType::CommonName, "propolis collector CA");
-    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_params = ca_params()?;
     let ca_cert = ca_params.self_signed(&ca_key)?;
     write(out.join("ca.crt"), ca_cert.pem(), 0o644)?;
+    write(out.join("ca.key"), ca_key.serialize_pem(), 0o600)?;
 
     let issuer = Issuer::from_params(&ca_params, &ca_key);
 
@@ -145,23 +150,172 @@ pub fn provision_collectors(
     write(gateway_key_path, gateway_key.serialize_pem(), 0o600)?;
 
     for collector_id in collector_ids {
-        let collector_key = KeyPair::generate()?;
-        let mut collector_params = CertificateParams::new(Vec::<String>::new())?;
-        collector_params.distinguished_name = DistinguishedName::new();
-        collector_params
-            .distinguished_name
-            .push(DnType::CommonName, *collector_id);
-        let collector_cert = collector_params.signed_by(&collector_key, &issuer)?;
-        write(
-            out.join(format!("{collector_id}.crt")),
-            collector_cert.pem(),
-            0o644,
-        )?;
-        let collector_key_path = out.join(format!("{collector_id}.key"));
-        write(collector_key_path, collector_key.serialize_pem(), 0o600)?;
+        issue_collector(out, collector_id, &issuer)?;
     }
+    write_crl(out, &issuer)
+}
 
+/// Issue a client certificate for each id under the CA already in `out`. No other file changes, so
+/// no other host is touched. Nothing is written if any id is bad or already has a certificate.
+pub fn add_collectors(out: &Path, collector_ids: &[&str]) -> Result<(), ProvisionError> {
+    check_collector_ids(collector_ids)?;
+    let ca_key = load_ca_key(out)?;
+    for id in collector_ids {
+        if out.join(format!("{id}.crt")).exists() {
+            return Err(ProvisionError::CollectorExists((*id).to_string()));
+        }
+    }
+    let ca_params = ca_params()?;
+    let issuer = Issuer::from_params(&ca_params, &ca_key);
+    for id in collector_ids {
+        issue_collector(out, id, &issuer)?;
+    }
     Ok(())
+}
+
+/// Revoke each id's certificate and rewrite `ca.crl`, the one file the gateway needs. The
+/// certificate moves to `revoked/` and its key is deleted, so the same id can be issued again
+/// with [`add_collectors`] and keeps its place in the control plane's configuration.
+///
+/// The certificate is filed and the list rewritten before the originals go: a run that stops part
+/// way can be repeated for the ids still there, and never drops a certificate it did not list.
+pub fn revoke_collectors(out: &Path, collector_ids: &[&str]) -> Result<(), ProvisionError> {
+    check_collector_ids(collector_ids)?;
+    let ca_key = load_ca_key(out)?;
+    let mut certs = Vec::with_capacity(collector_ids.len());
+    for id in collector_ids {
+        let pem = std::fs::read(out.join(format!("{id}.crt")))
+            .map_err(|_| ProvisionError::UnknownCollector((*id).to_string()))?;
+        let serial = collector_wire::tls::certificate_serial(&pem)?;
+        let hex: String = serial.iter().map(|b| format!("{b:02x}")).collect();
+        certs.push((format!("{id}-{hex}.crt"), pem));
+    }
+    let revoked = out.join(REVOKED_DIR);
+    std::fs::create_dir_all(&revoked).map_err(|source| ProvisionError::Io {
+        path: revoked.clone(),
+        source,
+    })?;
+    for (name, pem) in &certs {
+        write(revoked.join(name), pem, 0o644)?;
+    }
+    let ca_params = ca_params()?;
+    write_crl(out, &Issuer::from_params(&ca_params, &ca_key))?;
+    for id in collector_ids {
+        for path in [out.join(format!("{id}.key")), out.join(format!("{id}.crt"))] {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => return Err(ProvisionError::Io { path, source }),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_collector_ids(collector_ids: &[&str]) -> Result<(), ProvisionError> {
+    if collector_ids.is_empty() {
+        return Err(ProvisionError::NoCollectors);
+    }
+    for (i, id) in collector_ids.iter().enumerate() {
+        if !is_safe_path_component(id) {
+            return Err(ProvisionError::InvalidCollectorId((*id).to_string()));
+        }
+        // `<id>.crt` / `<id>.key` must not land on the CA's or the gateway's own files.
+        if matches!(*id, "ca" | "gateway") {
+            return Err(ProvisionError::ReservedCollectorId((*id).to_string()));
+        }
+        if collector_ids[..i].contains(id) {
+            return Err(ProvisionError::DuplicateCollectorId((*id).to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// The CA's parameters. Fixed, so the CA can be rebuilt as an issuer from its key alone: only the
+/// name and the key identifier (derived from the key) go into what it signs.
+fn ca_params() -> Result<CertificateParams, ProvisionError> {
+    let mut params = CertificateParams::new(Vec::<String>::new())?;
+    params.distinguished_name = DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "propolis collector CA");
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    Ok(params)
+}
+
+/// The CA key in `out`, checked to be the one `ca.crt` was made with: signing with any other would
+/// issue certificates the gateway refuses.
+fn load_ca_key(out: &Path) -> Result<KeyPair, ProvisionError> {
+    let missing = || ProvisionError::NoCa(out.to_path_buf());
+    let crt = std::fs::read(out.join("ca.crt")).map_err(|_| missing())?;
+    let key = std::fs::read_to_string(out.join("ca.key")).map_err(|_| missing())?;
+    collector_wire::tls::server_config(&crt, &crt, key.as_bytes()).map_err(|_| missing())?;
+    Ok(KeyPair::from_pem(&key)?)
+}
+
+fn issue_collector(
+    out: &Path,
+    collector_id: &str,
+    issuer: &Issuer<'_, &KeyPair>,
+) -> Result<(), ProvisionError> {
+    let key = KeyPair::generate()?;
+    let mut params = CertificateParams::new(Vec::<String>::new())?;
+    params.distinguished_name = DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(DnType::CommonName, collector_id);
+    let cert = params.signed_by(&key, issuer)?;
+    write(out.join(format!("{collector_id}.crt")), cert.pem(), 0o644)?;
+    write(
+        out.join(format!("{collector_id}.key")),
+        key.serialize_pem(),
+        0o600,
+    )
+}
+
+/// Rewrite `ca.crl` to name every certificate under `revoked/`.
+fn write_crl(out: &Path, issuer: &Issuer<'_, &KeyPair>) -> Result<(), ProvisionError> {
+    let dir = out.join(REVOKED_DIR);
+    let io = |source| ProvisionError::Io {
+        path: dir.clone(),
+        source,
+    };
+    // The certificates never expire, so neither does the list; the gateway does not read the dates.
+    let (from, until) = (
+        rcgen::date_time_ymd(1975, 1, 1),
+        rcgen::date_time_ymd(4096, 1, 1),
+    );
+    let mut revoked_certs = Vec::new();
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry.map_err(io)?.path();
+                if path.extension().is_none_or(|e| e != "crt") {
+                    continue;
+                }
+                let serial =
+                    collector_wire::tls::certificate_serial(&std::fs::read(&path).map_err(io)?)?;
+                revoked_certs.push(RevokedCertParams {
+                    serial_number: SerialNumber::from(serial),
+                    revocation_time: from,
+                    reason_code: None,
+                    invalidity_date: None,
+                });
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io(e)),
+    }
+    let crl = CertificateRevocationListParams {
+        this_update: from,
+        next_update: until,
+        crl_number: SerialNumber::from(revoked_certs.len() as u64 + 1),
+        issuing_distribution_point: None,
+        revoked_certs,
+        key_identifier_method: KeyIdMethod::Sha256,
+    }
+    .signed_by(issuer)?;
+    write(out.join("ca.crl"), crl.pem()?, 0o644)
 }
 
 /// Common name and only SAN of every per-sensor self-signed certificate. Fixed on purpose: a

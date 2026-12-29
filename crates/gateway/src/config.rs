@@ -15,6 +15,7 @@ const ENV_BIND: &str = "PROPOLIS_GATEWAY_BIND";
 const ENV_CA_CERT_PATH: &str = "PROPOLIS_GATEWAY_CA_CERT_PATH";
 const ENV_SERVER_CERT_PATH: &str = "PROPOLIS_GATEWAY_SERVER_CERT_PATH";
 const ENV_SERVER_KEY_PATH: &str = "PROPOLIS_GATEWAY_SERVER_KEY_PATH";
+const ENV_CRL_PATH: &str = "PROPOLIS_GATEWAY_CRL_PATH";
 const ENV_SPOOL_DIR: &str = "PROPOLIS_GATEWAY_SPOOL_DIR";
 const ENV_STATE_DIR: &str = "PROPOLIS_GATEWAY_STATE_DIR";
 const ENV_MAX_CONCURRENT: &str = "PROPOLIS_GATEWAY_MAX_CONCURRENT";
@@ -45,6 +46,8 @@ const MAX_CAPTURED_BYTES: u64 = collector_wire::frame::MAX_FRAME_LEN as u64;
 pub struct Config {
     pub bind_addr: SocketAddr,
     pub ca_cert_path: PathBuf,
+    /// The CA's revocation list. `None` checks no list, so no collector can be cut off alone.
+    pub crl_path: Option<PathBuf>,
     pub server_cert_path: PathBuf,
     pub server_key_path: PathBuf,
     pub spool_dir: PathBuf,
@@ -102,6 +105,10 @@ pub fn load_config_from_env() -> Result<Config, ConfigError> {
         .map_err(|_| ConfigError::InvalidBind(bind_raw.clone()))?;
 
     let ca_cert_path = required_path(ENV_CA_CERT_PATH)?;
+    let crl_path = env::var(ENV_CRL_PATH)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(PathBuf::from);
     let server_cert_path = required_path(ENV_SERVER_CERT_PATH)?;
     let server_key_path = required_path(ENV_SERVER_KEY_PATH)?;
 
@@ -139,6 +146,7 @@ pub fn load_config_from_env() -> Result<Config, ConfigError> {
     Ok(Config {
         bind_addr,
         ca_cert_path,
+        crl_path,
         server_cert_path,
         server_key_path,
         spool_dir,

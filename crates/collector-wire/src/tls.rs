@@ -15,7 +15,7 @@ use std::sync::Arc;
 use rustls_pki_types::pem::PemObject;
 use tokio_rustls::rustls::{
     self, ClientConfig, RootCertStore, ServerConfig,
-    pki_types::{CertificateDer, PrivateKeyDer},
+    pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer},
     server::{VerifierBuilderError, WebPkiClientVerifier},
 };
 
@@ -27,6 +27,10 @@ pub enum TlsError {
     NoCertificate,
     #[error("PEM data contained no private key")]
     NoPrivateKey,
+    #[error("PEM data contained no certificate revocation list")]
+    NoCrl,
+    #[error("certificate is not valid X.509")]
+    Malformed,
     #[error("rustls configuration error: {0}")]
     Rustls(#[from] rustls::Error),
     #[error("failed to build client certificate verifier: {0}")]
@@ -63,8 +67,31 @@ pub fn server_config(
     cert_pem: &[u8],
     key_pem: &[u8],
 ) -> Result<Arc<ServerConfig>, TlsError> {
+    server_config_with_crl(ca_pem, cert_pem, key_pem, None)
+}
+
+/// [`server_config`] that also refuses every client certificate the CA's revocation list names.
+///
+/// Fails closed: PEM data holding no list is an error, and with a list from another CA every
+/// client is refused, because the status of its certificate is then unknown. The list's own dates
+/// are not enforced (rustls's default), so an old list keeps working and never locks a fleet out.
+pub fn server_config_with_crl(
+    ca_pem: &[u8],
+    cert_pem: &[u8],
+    key_pem: &[u8],
+    crl_pem: Option<&[u8]>,
+) -> Result<Arc<ServerConfig>, TlsError> {
     let roots = Arc::new(root_store(ca_pem)?);
-    let verifier = WebPkiClientVerifier::builder(roots).build()?;
+    let mut builder = WebPkiClientVerifier::builder(roots);
+    if let Some(pem) = crl_pem {
+        let crls =
+            CertificateRevocationListDer::pem_slice_iter(pem).collect::<Result<Vec<_>, _>>()?;
+        if crls.is_empty() {
+            return Err(TlsError::NoCrl);
+        }
+        builder = builder.with_crls(crls);
+    }
+    let verifier = builder.build()?;
     let chain = parse_certs(cert_pem)?;
     let key = parse_key(key_pem)?;
     let config = ServerConfig::builder()
@@ -87,6 +114,14 @@ pub fn client_config(
         .with_root_certificates(roots)
         .with_client_auth_cert(chain, key)?;
     Ok(Arc::new(config))
+}
+
+/// The serial number of the first certificate in `cert_pem`: what a revocation list names it by.
+pub fn certificate_serial(cert_pem: &[u8]) -> Result<Vec<u8>, TlsError> {
+    let certs = parse_certs(cert_pem)?;
+    let (_, cert) =
+        x509_parser::parse_x509_certificate(certs[0].as_ref()).map_err(|_| TlsError::Malformed)?;
+    Ok(cert.raw_serial().to_vec())
 }
 
 /// Read the CommonName of the first (leaf) certificate, or `None` if the chain is

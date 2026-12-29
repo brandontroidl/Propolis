@@ -84,16 +84,10 @@ longer ([retention](retention.md#why-the-sensors-prune-their-own-spools)).
 
 Several parts of the split are not finished. Read this before building anything.
 
-- **All collectors are issued in one run.** `provision-certs` creates a new CA on every run and
-  never writes the CA's private key, so no later run can add a collector under the same CA. Name
-  every collector on the command line (`provision-certs <out> <gateway-dns> <id>...`), which issues
-  one gateway certificate and a certificate for each id from the same CA
-  (`crates/provision-certs/src/lib.rs#provision_collectors`). Adding a collector afterwards means
-  a new run, and with it a new CA and reinstalled files on every host.
-- **No revocation and no expiry.** `provision` sets no validity period, so the certificates carry
-  the library's default of 1975 to 4096, and the gateway checks no revocation list
-  (`crates/provision-certs/src/lib.rs#provision`, `crates/collector-wire/src/tls.rs#server_config`).
-  Cutting off a collector means creating a new CA and installing its files on both hosts.
+- **Certificates do not expire.** `provision` sets no validity period, so they carry the library's
+  default of 1975 to 4096 (`crates/provision-certs/src/lib.rs#provision`). A collector is cut off by
+  revoking its certificate, and one can be added or cut off without touching the others
+  ([adding and revoking](#adding-and-revoking-a-collector)).
 - **Quiet by default.** The gateway and the shipper log only errors unless `RUST_LOG` is set, so a
   healthy gateway prints nothing at all. The env files below set `RUST_LOG=info,rustls=error`: a set `RUST_LOG` replaces the built-in default that holds `rustls` and `russh` at `error`, so the example restates it for `rustls`.
 - **The malware fetcher runs on the control plane.** If you enable it, it fetches attacker URLs
@@ -192,21 +186,55 @@ Each id gets its own `<id>.crt` and `<id>.key` under the one CA, and the tool re
 id, `ca` or `gateway` before writing anything. Install only that collector's own pair, plus
 `ca.crt`, on each collector host; the other collectors' keys never leave the control plane.
 
-For one collector it prints a `wrote` line for each of five files
+For one collector it prints a `wrote` line for each of seven files
 (`crates/provision-certs/src/main.rs#legacy`, `crates/provision-certs/src/lib.rs#provision`):
 
 | File | Mode | Installed on |
 |---|---|---|
 | `ca.crt` | 0644 | both hosts |
+| `ca.key` | 0600 | nowhere: it stays in this directory |
+| `ca.crl` | 0644 | control plane |
 | `gateway.crt` | 0644 | control plane |
 | `gateway.key` | 0600 | control plane |
 | `collector-01.crt` | 0644 | collector |
 | `collector-01.key` | 0600 | collector |
 
-Running it again into the same directory replaces the CA, the gateway's files and the files of
-every id named (collectors named in the earlier run but not this one keep files from the old CA,
-which the new gateway rejects). Once the gateway runs with the new files, a collector
-still holding the previous run's files can no longer connect.
+> [!WARNING]
+> Whoever reads `ca.key` can enrol a collector of their own. Keep the directory root-only, and move
+> it to an offline machine if you rarely add collectors: nothing running needs it. Keep a copy too,
+> since without it the next change to the fleet means a new CA on every host.
+
+The tool refuses to run again into a directory that holds a `ca.key`, because a new CA would cut off
+every collector.
+
+### Adding and revoking a collector
+
+Add one at any time, from the checkout on the machine that holds the directory:
+
+```sh
+sudo ./target/release/provision-certs --add-collector /root/propolis-certs miami
+```
+
+It writes `miami.crt` and `miami.key` and nothing else. The running gateway accepts the new collector
+without a restart; install the pair and `ca.crt` on the new host (step 4) and add its spool to
+`PROPOLIS_SENSOR_LOGS`.
+
+Cut one off when its host is retired or may have been taken over:
+
+```sh
+sudo ./target/release/provision-certs --revoke-collector /root/propolis-certs miami
+sudo install -m 0644 -o root -g root /root/propolis-certs/ca.crl /etc/propolis/certs/
+sudo systemctl restart gateway
+```
+
+The revocation takes effect at that restart: the gateway reads `ca.crl` once, when it starts
+(`crates/gateway/src/main.rs#main`), and only if `PROPOLIS_GATEWAY_CRL_PATH` names it. The restart
+also drops any connection the collector still had. Lines it already sent stay in the ledger. The id
+can be issued again with `--add-collector` for a rebuilt host, and the old certificate stays revoked
+(`crates/provision-certs/src/lib.rs#revoke_collectors`).
+
+A directory made before `ca.key` was kept cannot be extended. Create the certificates once more in
+a new directory and reinstall them on every host; that is the last time it is needed.
 
 ## 3. Set up the control plane
 
@@ -226,7 +254,7 @@ still holding the previous run's files can no longer connect.
 2. Install the gateway's certificates:
 
    ```sh
-   sudo install -m 0644 -o root -g root /root/propolis-certs/ca.crt /root/propolis-certs/gateway.crt /etc/propolis/certs/
+   sudo install -m 0644 -o root -g root /root/propolis-certs/ca.crt /root/propolis-certs/ca.crl /root/propolis-certs/gateway.crt /etc/propolis/certs/
    sudo install -m 0600 -o propolis-gateway -g propolis-gateway /root/propolis-certs/gateway.key /etc/propolis/certs/
    ```
 
@@ -238,6 +266,7 @@ still holding the previous run's files can no longer connect.
    PROPOLIS_GATEWAY_CA_CERT_PATH=/etc/propolis/certs/ca.crt
    PROPOLIS_GATEWAY_SERVER_CERT_PATH=/etc/propolis/certs/gateway.crt
    PROPOLIS_GATEWAY_SERVER_KEY_PATH=/etc/propolis/certs/gateway.key
+   PROPOLIS_GATEWAY_CRL_PATH=/etc/propolis/certs/ca.crl
    RUST_LOG=info,rustls=error
    ```
 

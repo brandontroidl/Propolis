@@ -233,7 +233,7 @@ fn key_files_are_written_with_owner_only_permissions() {
 
     let dir = tempfile::tempdir().unwrap();
     provision_certs::provision(dir.path(), "gateway.local", "collector-02").unwrap();
-    for key_file in ["gateway.key", "collector-02.key"] {
+    for key_file in ["ca.key", "gateway.key", "collector-02.key"] {
         let mode = std::fs::metadata(dir.path().join(key_file))
             .unwrap()
             .permissions()
@@ -303,8 +303,6 @@ fn several_collectors_share_one_ca_and_each_gets_its_own_key() {
         ids.len(),
         "every collector needs a distinct key"
     );
-    // The CA key is deliberately never written, however many collectors are issued.
-    assert!(!dir.path().join("ca.key").exists());
 }
 
 #[test]
@@ -352,5 +350,84 @@ fn cli_accepts_several_collector_ids_and_lists_each_file() {
     for f in ["dallas.crt", "dallas.key", "miami.crt", "miami.key"] {
         assert!(stdout.contains(f), "missing {f} in {stdout}");
         assert!(dir.path().join(f).exists());
+    }
+}
+
+/// Every way of losing a working fleet by mistake is refused with nothing written.
+#[test]
+fn changes_that_would_break_the_fleet_are_refused_and_write_nothing() {
+    use provision_certs::{add_collectors, provision, revoke_collectors};
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    // No CA yet.
+    assert!(matches!(
+        add_collectors(d, &["a"]).unwrap_err(),
+        ProvisionError::NoCa(_)
+    ));
+    provision(d, "gateway.local", "dallas").unwrap();
+    let snapshot = || {
+        let mut files: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .map(|p| (p.clone(), std::fs::read(p).unwrap()))
+            .collect();
+        files.sort();
+        files
+    };
+    let before = snapshot();
+    // A second first-run would replace the CA under every collector.
+    assert!(matches!(
+        provision(d, "gateway.local", "miami").unwrap_err(),
+        ProvisionError::CaExists(_)
+    ));
+    // One good id beside one already issued issues neither.
+    assert!(matches!(
+        add_collectors(d, &["miami", "dallas"]).unwrap_err(),
+        ProvisionError::CollectorExists(_)
+    ));
+    assert!(matches!(
+        revoke_collectors(d, &["dallas", "nobody"]).unwrap_err(),
+        ProvisionError::UnknownCollector(_)
+    ));
+    for id in ["gateway", "ca", "../x"] {
+        assert!(add_collectors(d, &[id]).is_err() && revoke_collectors(d, &[id]).is_err());
+    }
+    assert_eq!(snapshot(), before);
+
+    // A key that is not the one ca.crt was made with.
+    let other = tempfile::tempdir().unwrap();
+    provision(other.path(), "gateway.local", "x").unwrap();
+    std::fs::copy(other.path().join("ca.key"), d.join("ca.key")).unwrap();
+    assert!(matches!(
+        add_collectors(d, &["miami"]).unwrap_err(),
+        ProvisionError::NoCa(_)
+    ));
+}
+
+#[test]
+fn cli_adds_and_revokes_and_says_what_to_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().display().to_string();
+    assert!(cli(&[&d, "gateway.local", "dallas"]).status.success());
+    let out = cli(&["--add-collector", &d, "miami"]);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("wrote {d}/miami.crt\nwrote {d}/miami.key\n")
+    );
+    let out = cli(&["--revoke-collector", &d, "dallas"]);
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.contains("ca.crl") && stdout.contains("restarted"),
+        "{stdout}"
+    );
+    assert!(!dir.path().join("dallas.key").exists());
+    for args in [
+        vec!["--add-collector", &d],
+        vec!["--revoke-collector", &d, "dallas"],
+        vec!["--revoke-collector"],
+    ] {
+        assert!(!cli(&args).status.success(), "{args:?}");
     }
 }

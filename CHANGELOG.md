@@ -46,6 +46,11 @@
 
 ### Added
 
+- **A collector can be added or cut off alone** - `provision-certs` keeps the CA's key (`ca.key`), so
+  `--add-collector` issues one more certificate with nothing else reinstalled, and
+  `--revoke-collector` puts one on a standard revocation list the gateway enforces
+  (`PROPOLIS_GATEWAY_CRL_PATH`). A certificate directory made before this has no key to extend and
+  has to be created once more.
 - **config-check: `syscall-filter` and `egress`** - names each running unit still on the broad syscall
   filter it shipped with, lists the outbound paths `propolis.env` turns on, and reports one switched
   on without its key. The routable-console finding now reads `PROPOLIS_CONSOLE_METRICS_TOKEN`.

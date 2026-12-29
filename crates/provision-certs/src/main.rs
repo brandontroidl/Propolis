@@ -8,7 +8,60 @@ fn main() -> ExitCode {
     if args.get(1).map(String::as_str) == Some("--sensor-tls") {
         return sensor_tls(&args[2..]);
     }
+    match args.get(1).map(String::as_str) {
+        Some("--add-collector") => return change_collectors(&args[2..], Change::Add),
+        Some("--revoke-collector") => return change_collectors(&args[2..], Change::Revoke),
+        _ => {}
+    }
     legacy(&args)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    Add,
+    Revoke,
+}
+
+/// Issue or revoke collectors under the CA already in the directory.
+fn change_collectors(args: &[String], change: Change) -> ExitCode {
+    let flag = match change {
+        Change::Add => "--add-collector",
+        Change::Revoke => "--revoke-collector",
+    };
+    let [out_dir, ids @ ..] = args else {
+        eprintln!("usage: provision-certs {flag} <ca-dir> <collector-id>...");
+        return ExitCode::FAILURE;
+    };
+    if ids.is_empty() {
+        eprintln!("usage: provision-certs {flag} <ca-dir> <collector-id>...");
+        return ExitCode::FAILURE;
+    }
+    let out = Path::new(out_dir);
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let result = match change {
+        Change::Add => provision_certs::add_collectors(out, &ids),
+        Change::Revoke => provision_certs::revoke_collectors(out, &ids),
+    };
+    if let Err(err) = result {
+        eprintln!("{flag} failed: {err}");
+        return ExitCode::FAILURE;
+    }
+    match change {
+        Change::Add => {
+            for id in &ids {
+                println!("wrote {}", out.join(format!("{id}.crt")).display());
+                println!("wrote {}", out.join(format!("{id}.key")).display());
+            }
+        }
+        Change::Revoke => {
+            println!("wrote {}", out.join("ca.crl").display());
+            println!(
+                "revoked {}: takes effect when this ca.crl is installed on the gateway's host and the gateway restarted",
+                ids.join(" ")
+            );
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn sensor_tls(args: &[String]) -> ExitCode {
@@ -70,6 +123,8 @@ fn legacy(args: &[String]) -> ExitCode {
 
     let mut files = vec![
         "ca.crt".to_string(),
+        "ca.key".to_string(),
+        "ca.crl".to_string(),
         "gateway.crt".to_string(),
         "gateway.key".to_string(),
     ];

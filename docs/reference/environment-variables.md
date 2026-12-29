@@ -433,6 +433,7 @@ parse (present-but-zero or unparseable → **abort**), matching the sensor patte
 |---|---|---|---|
 | `PROPOLIS_GATEWAY_BIND` | **yes** | - | single `ip:port`; absent → abort (`ConfigError::NoBind`); unparseable → abort (`ConfigError::InvalidBind`) |
 | `PROPOLIS_GATEWAY_CA_CERT_PATH` | **yes** | - | PEM path used to verify collector client certificates; absent → abort |
+| `PROPOLIS_GATEWAY_CRL_PATH` | no | - | PEM path of the CA's revocation list (`ca.crl`); a collector it names is refused. Unset or blank checks no list; set but unreadable → abort. Read once at start |
 | `PROPOLIS_GATEWAY_SERVER_CERT_PATH` | **yes** | - | PEM path the gateway presents in the TLS handshake; absent → abort |
 | `PROPOLIS_GATEWAY_SERVER_KEY_PATH` | **yes** | - | PEM path, private key for the server cert above; absent → abort |
 | `PROPOLIS_GATEWAY_SPOOL_DIR` | no | `/var/spool/propolis/gateway` | root of the per-collector spool tree; one `events.jsonl` per collector under `<root>/<collector_id>/` (`crates/gateway/src/spool.rs`) |

@@ -26,6 +26,7 @@
 #   - /etc/propolis/gateway.env (mode 0600, root:root; systemd reads it as root). Required env vars
 #     (crates/gateway/src/config.rs): PROPOLIS_GATEWAY_BIND, PROPOLIS_GATEWAY_CA_CERT_PATH,
 #     PROPOLIS_GATEWAY_SERVER_CERT_PATH, PROPOLIS_GATEWAY_SERVER_KEY_PATH. Optional:
+#     PROPOLIS_GATEWAY_CRL_PATH (the CA's revocation list; unset checks none),
 #     PROPOLIS_GATEWAY_SPOOL_DIR (default /var/spool/propolis/gateway), PROPOLIS_GATEWAY_STATE_DIR
 #     (default /var/lib/propolis/gateway), PROPOLIS_GATEWAY_MAX_CONCURRENT (default 64),
 #     PROPOLIS_GATEWAY_MAX_DURATION_SECS (default 120), PROPOLIS_GATEWAY_READ_TIMEOUT_MS (default

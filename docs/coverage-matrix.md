@@ -66,7 +66,7 @@ the architecture and reference pages below.
 | `shipper` | [operations/split-deployment.md](operations/split-deployment.md), [reference/environment-variables.md](reference/environment-variables.md) | partial | Setup, verification, chain reset and troubleshooting documented; the page's known limitations (a blank log line stops it, state-write failure loses batches) are unfixed. |
 | `gateway` | [operations/split-deployment.md](operations/split-deployment.md), [reference/environment-variables.md](reference/environment-variables.md), [architecture/evidence-provenance-and-artifact-custody.md](architecture/evidence-provenance-and-artifact-custody.md) | partial | Setup and operation documented; read and idle timeouts are parsed but not applied, and nothing rotates its spool. |
 | `watch` | [operations/live-watch.md](operations/live-watch.md), [security/attack-surfaces.md](security/attack-surfaces.md), [reference/commands.md](reference/commands.md) | documented | `propolis-watch`: read-only JSON Lines stream of the sensor event logs (and optionally the journal), its envelope, filters and SSH forced-command setup. |
-| `provision-certs` | [operations/split-deployment.md](operations/split-deployment.md), [architecture/components.md](architecture/components.md) | partial | Usage, outputs and rotation documented; one collector per CA, no revocation, no expiry. |
+| `provision-certs` | [operations/split-deployment.md](operations/split-deployment.md), [architecture/components.md](architecture/components.md) | partial | Usage, outputs and rotation documented; certificates do not expire. |
 
 The 4 retired dev units (`intake`/`review`/`feed`/`console.service`) are documented as
 superseded by `propolis.service` in

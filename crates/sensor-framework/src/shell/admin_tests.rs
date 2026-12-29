@@ -465,20 +465,20 @@ fn dpkg_and_apt_list_one_package_database() {
         "Desired=Unknown/Install/Remove/Purge/Hold\n\
          | Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend\n\
          |/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)\n\
-         ||/ Name           Version             Architecture Description\n\
-         +++-==============-===================-============-=================================================================\n\
-         ii  openssh-server 1:8.9p1-3ubuntu0.10 amd64        secure shell (SSH) server, for secure access from remote machines\n"
+         ||/ Name           Version            Architecture Description\n\
+         +++-==============-==================-============-=================================================================\n\
+         ii  openssh-server 1:8.9p1-3ubuntu0.7 amd64        secure shell (SSH) server, for secure access from remote machines\n"
     );
     let ssh_version = answer(&mut sh, "ssh -V").1;
     assert_eq!(
         ssh_version,
-        "OpenSSH_8.9p1 Ubuntu-3ubuntu0.10, OpenSSL 3.0.2 15 Mar 2022\n"
+        "OpenSSH_8.9p1 Ubuntu-3ubuntu0.7, OpenSSL 3.0.2 15 Mar 2022\n"
     );
     assert_eq!(
         out(&mut sh, "dpkg -s openssh-server | head -12"),
         "Package: openssh-server\nStatus: install ok installed\nPriority: optional\nSection: net\n\
          Installed-Size: 1505\nMaintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>\n\
-         Architecture: amd64\nMulti-Arch: foreign\nSource: openssh\nVersion: 1:8.9p1-3ubuntu0.10\n\
+         Architecture: amd64\nMulti-Arch: foreign\nSource: openssh\nVersion: 1:8.9p1-3ubuntu0.7\n\
          Replaces: openssh-client (<< 1:7.9p1-8), ssh, ssh-krb5\nProvides: ssh-server\n"
     );
     assert_eq!(

@@ -399,6 +399,11 @@ async fn level5_subscribe_publish_unsubscribe_are_parsed_answered_in_v5_form_and
         client.read_n(8).await,
         vec![0x90, 0x06, 0x00, 0x10, 0x00, 0x01, 0x01, 0x8F]
     );
+    // Then the broker's retained version, with an empty properties block.
+    assert_eq!(
+        client.read_n(48).await,
+        b"\x31\x2E\x00\x13$SYS/broker/version\x00mosquitto version 2.0.11"
+    );
 
     // PUBLISH qos1 whose properties block is long enough for a two-byte length: the payload must
     // begin after it.

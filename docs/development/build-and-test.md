@@ -129,7 +129,7 @@ is not reserved. The `review` crate's `test-public-ranges` feature
 Counted by `#[test]` / `#[tokio::test]` / `#[sqlx::test]` attributes. "Unit" = under
 `crates/<c>/src/` (`#[cfg(test)]`); "integration" = under `crates/<c>/tests/`.
 
-- **Total: 5302 test functions** (3064 unit + 2238 integration).
+- **Total: 5306 test functions** (3068 unit + 2238 integration).
 - **DB-backed (`sqlx::test`): 584** - console 272, review 155, core-scoring 53, intake 45, propolis 26, feed 23, fleet 10. These provision a fresh database per test.
 - **Ignored: exactly 3.** `live_forward_confirmed_reverse_lookup_of_a_stable_public_ip`
   in `crates/console/src/rdns.rs`, a live reverse-lookup test `#[ignore]`d so the
@@ -176,12 +176,12 @@ Per-crate breakdown:
 | review | 237 | 169 | allowlist_test, attack_test, campaign_replica_test, campaign_test, cli_test, fetcher_proxy_test, fetcher_schema_test, fetcher_trust_store_test, gatekeeper_test, queue_test, submit_test, vendor_test, virustotal_upload_filter_test, volume_test |
 | sensor-adb | 54 | 48 | arrival, env_strict, integration, session_memory_limit, shell_cost, shutdown_tracking |
 | sensor-catchall | 18 | 14 | arrival, env_strict, integration, udp_budget |
-| sensor-cred | 37 | 46 | arrival, env_strict, integration, source_flood, tls_integration |
+| sensor-cred | 40 | 46 | arrival, env_strict, integration, source_flood, tls_integration |
 | sensor-dns | 64 | 71 | arrival, env_strict, integration, tls |
 | sensor-framework | 1506 | 487 | alert_script_test, arrival_coverage, backup_pull_test, backup_script_test, blocklist_sync_test, budget_product_test, build_stamp_test, command_flood, config_check_test, deploy_test, finish_line_overhead, listener_integration, listener_log_volume, make_room, migrate_script_test, rollback_script_test, session_memory, shell_line_charging, shell_replay, shell_session_memory, spool_dedup_alloc, spool_integration, stats_wiring_test, syscall_profile_test, tls_integration |
 | sensor-ftp | 16 | 57 | arrival, env_strict, integration, parked_control, tls_config |
 | sensor-http | 57 | 77 | arrival, attack_and_proxy, env_strict, forward, integration, session_memory_limit, tls |
-| sensor-mqtt | 64 | 65 | arrival, env_strict, integration, parked_reply, session_memory_limit, shutdown_tracking, tls |
+| sensor-mqtt | 65 | 65 | arrival, env_strict, integration, parked_reply, session_memory_limit, shutdown_tracking, tls |
 | sensor-redis | 97 | 46 | arrival, env_strict, integration, memory_bound, parse_cost, tls |
 | sensor-smtp | 18 | 52 | arrival, env_strict, integration, memory_bounds, tls |
 | sensor-ssh | 90 | 170 | arrival, auth_test, capture_heap_test, capture_limit, crypto_test, env_strict, group14_throttle, integration, kex_negotiation, memory_budget_test, openssh_interop, output_backpressure, session_memory_limit, shell_room_test, shell_test, shutdown_tracking, transport_test |
@@ -190,7 +190,7 @@ Per-crate breakdown:
 | sensor-wire | 33 | 0 | - |
 | shipper | 6 | 40 | acceptance, audit_regressions, batcher, config, end_to_end, logging, stalled_gateway |
 | watch | 16 | 23 | config, read_only, status, stream |
-| **Total** | **3064** | **2238** | |
+| **Total** | **3068** | **2238** | |
 
 ### Test styles by layer
 

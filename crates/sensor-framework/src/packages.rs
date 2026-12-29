@@ -8,7 +8,7 @@
 //! persona:
 //!
 //! - `openssh-client`, `openssh-server` and `openssh-sftp-server` are at the version the SSH banner
-//!   announces (`persona::OPENSSH_VERSION`, `3ubuntu0.10`) and `base-files`/`motd-news-config` at
+//!   announces (`persona::OPENSSH_VERSION`, `3ubuntu0.7`) and `base-files`/`motd-news-config` at
 //!   22.04.4's `12ubuntu4.6`, both superseded in the archive, so they list as `now` and upgradable
 //!   to the recorded version, as a box last upgraded then would.
 //! - `gawk`, `vim`, `vim-runtime` and `xxd` are left out: with `gawk` installed `awk` would be gawk,
@@ -90,7 +90,7 @@ pub fn find(name: &str) -> Option<Package> {
 /// and set to the persona's version where they name it.
 pub const OPENSSH_SERVER_DETAIL: &str = "Replaces: openssh-client (<< 1:7.9p1-8), ssh, ssh-krb5
 Provides: ssh-server
-Depends: adduser (>= 3.9), dpkg (>= 1.9.0), libpam-modules (>= 0.72-9), libpam-runtime (>= 0.76-14), lsb-base (>= 4.1+Debian3), openssh-client (= 1:8.9p1-3ubuntu0.10), openssh-sftp-server, procps, ucf (>= 0.28), debconf (>= 0.5) | debconf-2.0, libaudit1 (>= 1:2.2.1), libc6 (>= 2.34), libcom-err2 (>= 1.43.9), libcrypt1 (>= 1:4.1.0), libgssapi-krb5-2 (>= 1.17), libkrb5-3 (>= 1.13~alpha1+dfsg), libpam0g (>= 0.99.7.1), libselinux1 (>= 3.1~), libssl3 (>= 3.0.2), libsystemd0, libwrap0 (>= 7.6-4~), zlib1g (>= 1:1.1.4)
+Depends: adduser (>= 3.9), dpkg (>= 1.9.0), libpam-modules (>= 0.72-9), libpam-runtime (>= 0.76-14), lsb-base (>= 4.1+Debian3), openssh-client (= 1:8.9p1-3ubuntu0.7), openssh-sftp-server, procps, ucf (>= 0.28), debconf (>= 0.5) | debconf-2.0, libaudit1 (>= 1:2.2.1), libc6 (>= 2.34), libcom-err2 (>= 1.43.9), libcrypt1 (>= 1:4.1.0), libgssapi-krb5-2 (>= 1.17), libkrb5-3 (>= 1.13~alpha1+dfsg), libpam0g (>= 0.99.7.1), libselinux1 (>= 3.1~), libssl3 (>= 3.0.2), libsystemd0, libwrap0 (>= 7.6-4~), zlib1g (>= 1:1.1.4)
 Pre-Depends: init-system-helpers (>= 1.54~)
 Recommends: default-logind | logind | libpam-systemd, ncurses-term, xauth, ssh-import-id
 Suggests: molly-guard, monkeysphere, ssh-askpass, ufw
@@ -409,9 +409,9 @@ netcat-openbsd|1.218-4ubuntu1|amd64|jammy,now|a|important|net|106|no|netcat-open
 netplan-generator|0.107.1-3ubuntu0.22.04.5|amd64|jammy-updates,now|a|optional|net|270|foreign|netplan.io|YAML network configuration abstraction systemd-generator
 netplan.io|0.107.1-3ubuntu0.22.04.5|amd64|jammy-updates,now|a|optional|net|266|foreign|netplan.io|YAML network configuration abstraction for various backends
 networkd-dispatcher|2.1-2ubuntu0.22.04.2|all|jammy-updates,jammy-security,now|m|optional|utils|69|no|networkd-dispatcher|Dispatcher service for systemd-networkd connection status changes
-openssh-client|1:8.9p1-3ubuntu0.10|amd64|now|m|standard|net|3102|foreign|openssh|secure shell (SSH) client, for secure access to remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
-openssh-server|1:8.9p1-3ubuntu0.10|amd64|now|m|optional|net|1505|foreign|openssh|secure shell (SSH) server, for secure access from remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
-openssh-sftp-server|1:8.9p1-3ubuntu0.10|amd64|now|a|optional|net|101|foreign|openssh|secure shell (SSH) sftp server module, for SFTP access from remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
+openssh-client|1:8.9p1-3ubuntu0.7|amd64|now|m|standard|net|3102|foreign|openssh|secure shell (SSH) client, for secure access to remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
+openssh-server|1:8.9p1-3ubuntu0.7|amd64|now|m|optional|net|1505|foreign|openssh|secure shell (SSH) server, for secure access from remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
+openssh-sftp-server|1:8.9p1-3ubuntu0.7|amd64|now|a|optional|net|101|foreign|openssh|secure shell (SSH) sftp server module, for SFTP access from remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
 openssl|3.0.2-0ubuntu1.30|amd64|jammy-updates,jammy-security,now|a|optional|utils|2053|foreign|openssl|Secure Sockets Layer toolkit - cryptographic utility
 overlayroot|0.47ubuntu1|all|jammy,now|a|optional|admin|66|no|cloud-initramfs-tools|use an overlayfs on top of a read-only root filesystem
 packagekit|1.2.5-2ubuntu3.1|amd64|jammy-updates,jammy-security,now|a|optional|admin|1592|foreign|packagekit|Provides a package management service
@@ -560,7 +560,7 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(OPENSSH_SERVER_DETAIL.contains("openssh-client (= 1:8.9p1-3ubuntu0.10)"));
+        assert!(OPENSSH_SERVER_DETAIL.contains("openssh-client (= 1:8.9p1-3ubuntu0.7)"));
     }
 
     #[test]

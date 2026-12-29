@@ -18,6 +18,13 @@ const MAX_MSG_SIZE: usize = 65536;
 
 // MongoDB wire protocol opcodes
 const OP_MSG: u32 = 2013;
+const OP_REPLY: u32 = 1;
+const OP_QUERY: u32 = 2004;
+
+/// The version `buildInfo` reports. CVE-2025-14847 (MongoBleed, on CISA's exploited list) affects
+/// 7.0.0 to 7.0.27, so a scanner that asks lists this host. [`MAX_WIRE_VERSION`] goes with it.
+const SERVER_VERSION: &str = "7.0.14";
+const MAX_WIRE_VERSION: i32 = 21;
 
 /// The first two bytes of a TLS handshake record (a ClientHello): content type 0x16, then the
 /// major byte of the record version, 0x03 for every SSL 3.0 to TLS 1.3 record. A MongoDB wire
@@ -128,6 +135,16 @@ async fn handle_connection<S>(
         };
 
         // Check if this is an OP_MSG (opcode 2013)
+        // Drivers and scanners still open with a legacy OP_QUERY handshake. 7.0 answers that one
+        // command there and refuses the rest.
+        if msg.opcode == OP_QUERY {
+            let reply = match query_command(&msg.body).as_deref() {
+                Some(name) if is_handshake(name) => handshake_doc(name),
+                name => unsupported_query_doc(name.unwrap_or_default()),
+            };
+            let _ = send_op_reply(&mut stream, msg.request_id, &reply).await;
+            continue;
+        }
         if msg.opcode != OP_MSG {
             // Send a generic error for legacy opcodes
             let _ = send_op_msg_reply(
@@ -145,19 +162,25 @@ async fn handle_connection<S>(
             return;
         }
 
+        // The command is the body document's first element, after flagBits and the section kind.
+        if let Some(name) = first_key(&msg.body[5..]) {
+            let doc = if is_handshake(&name) {
+                Some(handshake_doc(&name))
+            } else if name.eq_ignore_ascii_case("buildinfo") {
+                Some(build_info_doc())
+            } else {
+                None
+            };
+            if let Some(doc) = doc {
+                let _ = send_op_msg_doc(&mut stream, msg.request_id, &doc).await;
+                continue;
+            }
+        }
+
         // Try to extract command name and username from the BSON-ish payload
         let payload_str = String::from_utf8_lossy(&msg.body[4..]);
 
-        if payload_str.contains("isMaster")
-            || payload_str.contains("ismaster")
-            || payload_str.contains("hello")
-        {
-            let _ = send_op_msg_reply(
-                &mut stream,
-                msg.request_id,
-                r#"{"ismaster":true,"maxBsonObjectSize":16777216,"maxMessageSizeBytes":48000000,"maxWriteBatchSize":100000,"ok":1}"#,
-            ).await;
-        } else if payload_str.contains("saslStart") || payload_str.contains("authenticate") {
+        if payload_str.contains("saslStart") || payload_str.contains("authenticate") {
             // Extract username from SCRAM-SHA payload or authenticate command
             let username = extract_scram_username(&msg.body[4..])
                 .or_else(|| extract_bson_string(&msg.body[4..], "user"));
@@ -231,23 +254,170 @@ async fn send_op_msg_reply<S: AsyncWrite + Unpin>(
 ) -> Result<(), ()> {
     // Build a minimal BSON document from JSON-ish content
     // For simplicity, we'll build a raw BSON document with just enough to look right
-    let bson_doc = build_minimal_bson(json);
+    send_op_msg_doc(stream, request_id, &build_minimal_bson(json)).await
+}
 
+async fn send_op_msg_doc<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    request_id: i32,
+    bson_doc: &[u8],
+) -> Result<(), ()> {
     // OP_MSG: flagBits(4) + section kind 0 (1 byte) + BSON body
     let mut op_msg_body = Vec::new();
     op_msg_body.extend_from_slice(&0u32.to_le_bytes()); // flagBits
     op_msg_body.push(0); // section kind 0 (body)
-    op_msg_body.extend_from_slice(&bson_doc);
+    op_msg_body.extend_from_slice(bson_doc);
 
-    let msg_length = (16 + op_msg_body.len()) as i32;
-    let mut packet = Vec::with_capacity(msg_length as usize);
-    packet.extend_from_slice(&msg_length.to_le_bytes());
+    send_packet(stream, request_id, OP_MSG, &op_msg_body).await
+}
+
+/// One document in the legacy reply an OP_QUERY gets.
+async fn send_op_reply<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    request_id: i32,
+    bson_doc: &[u8],
+) -> Result<(), ()> {
+    let mut body = Vec::with_capacity(20 + bson_doc.len());
+    body.extend_from_slice(&8u32.to_le_bytes()); // responseFlags: AwaitCapable
+    body.extend_from_slice(&0i64.to_le_bytes()); // cursorID
+    body.extend_from_slice(&0i32.to_le_bytes()); // startingFrom
+    body.extend_from_slice(&1i32.to_le_bytes()); // numberReturned
+    body.extend_from_slice(bson_doc);
+    send_packet(stream, request_id, OP_REPLY, &body).await
+}
+
+async fn send_packet<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    request_id: i32,
+    opcode: u32,
+    body: &[u8],
+) -> Result<(), ()> {
+    let mut packet = Vec::with_capacity(16 + body.len());
+    packet.extend_from_slice(&((16 + body.len()) as i32).to_le_bytes());
     packet.extend_from_slice(&1i32.to_le_bytes()); // our requestID
     packet.extend_from_slice(&request_id.to_le_bytes()); // responseTo
-    packet.extend_from_slice(&OP_MSG.to_le_bytes());
-    packet.extend_from_slice(&op_msg_body);
-
+    packet.extend_from_slice(&opcode.to_le_bytes());
+    packet.extend_from_slice(body);
     write_flush(stream, &packet).await.map_err(|_| ())
+}
+
+/// The first key of the BSON document `doc` starts with: a command's name. At most 64 bytes of it
+/// are looked at, which is longer than any command.
+fn first_key(doc: &[u8]) -> Option<String> {
+    let key = doc.get(5..)?;
+    let end = key.iter().take(64).position(|&b| b == 0)?;
+    (end > 0).then(|| String::from_utf8_lossy(&key[..end]).into_owned())
+}
+
+/// The command in an OP_QUERY body: flags(4), collection name, skip(4), limit(4), document.
+fn query_command(body: &[u8]) -> Option<String> {
+    let rest = body.get(4..)?;
+    let end = rest.iter().take(256).position(|&b| b == 0)?;
+    first_key(rest.get(end + 1 + 8..)?)
+}
+
+fn is_handshake(name: &str) -> bool {
+    name == "hello" || name.eq_ignore_ascii_case("ismaster")
+}
+
+/// Just enough of a BSON writer for the fixed replies below.
+struct Bson(Vec<u8>);
+
+impl Bson {
+    fn new() -> Self {
+        Bson(vec![0; 4])
+    }
+    fn field(mut self, kind: u8, key: &str, value: &[u8]) -> Self {
+        self.0.push(kind);
+        self.0.extend_from_slice(key.as_bytes());
+        self.0.push(0);
+        self.0.extend_from_slice(value);
+        self
+    }
+    fn int(self, key: &str, value: i32) -> Self {
+        self.field(0x10, key, &value.to_le_bytes())
+    }
+    fn double(self, key: &str, value: f64) -> Self {
+        self.field(0x01, key, &value.to_le_bytes())
+    }
+    fn boolean(self, key: &str, value: bool) -> Self {
+        self.field(0x08, key, &[u8::from(value)])
+    }
+    fn string(self, key: &str, value: &str) -> Self {
+        let mut v = (value.len() as i32 + 1).to_le_bytes().to_vec();
+        v.extend_from_slice(value.as_bytes());
+        v.push(0);
+        self.field(0x02, key, &v)
+    }
+    fn ints(self, key: &str, values: &[i32]) -> Self {
+        let array = values
+            .iter()
+            .enumerate()
+            .fold(Bson::new(), |doc, (i, v)| doc.int(&i.to_string(), *v))
+            .finish();
+        self.field(0x04, key, &array)
+    }
+    fn finish(mut self) -> Vec<u8> {
+        self.0.push(0);
+        let len = (self.0.len() as i32).to_le_bytes();
+        self.0[..4].copy_from_slice(&len);
+        self.0
+    }
+}
+
+/// The handshake reply. The wire versions are what a driver reads to decide it can talk to the
+/// server at all: without them it takes the server for one older than it supports and hangs up
+/// before it sends a credential.
+fn handshake_doc(command: &str) -> Vec<u8> {
+    let primary = if command == "hello" {
+        "isWritablePrimary"
+    } else {
+        "ismaster"
+    };
+    Bson::new()
+        .boolean(primary, true)
+        .int("maxBsonObjectSize", 16_777_216)
+        .int("maxMessageSizeBytes", 48_000_000)
+        .int("maxWriteBatchSize", 100_000)
+        .int("logicalSessionTimeoutMinutes", 30)
+        .int("minWireVersion", 0)
+        .int("maxWireVersion", MAX_WIRE_VERSION)
+        .boolean("readOnly", false)
+        .double("ok", 1.0)
+        .finish()
+}
+
+fn build_info_doc() -> Vec<u8> {
+    let parts: Vec<i32> = SERVER_VERSION
+        .split('.')
+        .filter_map(|p| p.parse().ok())
+        .chain([0])
+        .collect();
+    Bson::new()
+        .string("version", SERVER_VERSION)
+        .ints("versionArray", &parts)
+        .int("bits", 64)
+        .boolean("debug", false)
+        .int("maxBsonObjectSize", 16_777_216)
+        .double("ok", 1.0)
+        .finish()
+}
+
+/// The refusal for any other command sent as an OP_QUERY. The name is the client's, so it is
+/// sanitized before it is echoed.
+fn unsupported_query_doc(command: &str) -> Vec<u8> {
+    let command = sanitize_value(command, 64);
+    Bson::new()
+        .double("ok", 0.0)
+        .string(
+            "errmsg",
+            &format!(
+                "Unsupported OP_QUERY command: {command}. The client driver may require an upgrade."
+            ),
+        )
+        .int("code", 352)
+        .string("codeName", "UnsupportedOpQueryCommand")
+        .finish()
 }
 
 /// Build a minimal valid BSON document from a flat key-value shape. This is deliberately simple -
@@ -262,25 +432,11 @@ fn build_minimal_bson(json: &str) -> Vec<u8> {
     let placeholder_len = 4; // will be overwritten
     doc.extend_from_slice(&[0u8; 4]); // document length placeholder
 
-    if json.contains("\"ismaster\":true") || json.contains("\"ok\":1") {
+    if json.contains("\"ok\":1") {
         // BSON double type (0x01) for "ok" = 1.0
         doc.push(0x01); // type: double
         doc.extend_from_slice(b"ok\0");
         doc.extend_from_slice(&1.0f64.to_le_bytes());
-
-        if json.contains("ismaster") {
-            doc.push(0x08); // type: boolean
-            doc.extend_from_slice(b"ismaster\0");
-            doc.push(0x01); // true
-
-            doc.push(0x10); // type: int32
-            doc.extend_from_slice(b"maxBsonObjectSize\0");
-            doc.extend_from_slice(&16777216i32.to_le_bytes());
-
-            doc.push(0x10);
-            doc.extend_from_slice(b"maxMessageSizeBytes\0");
-            doc.extend_from_slice(&48000000i32.to_le_bytes());
-        }
 
         if json.contains("conversationId") {
             doc.push(0x10); // int32
@@ -408,6 +564,101 @@ fn login_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The value of a top-level key, as raw bytes after the key, in a document from [`Bson`].
+    fn after_key<'a>(doc: &'a [u8], kind: u8, key: &str) -> &'a [u8] {
+        let mut needle = vec![kind];
+        needle.extend_from_slice(key.as_bytes());
+        needle.push(0);
+        let at = doc
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .unwrap_or_else(|| panic!("no {key}"));
+        &doc[at + needle.len()..]
+    }
+
+    fn command_doc(name: &str) -> Vec<u8> {
+        Bson::new().int(name, 1).string("$db", "admin").finish()
+    }
+
+    /// One request over a real session, and the opcode and body of what came back.
+    async fn ask(opcode: u32, body: Vec<u8>) -> (u32, Vec<u8>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let dir = tempfile::tempdir().unwrap();
+        let emitter = Arc::new(EventEmitter::new(dir.path().join("e.jsonl")));
+        let session = tokio::spawn(handle_connection(
+            server,
+            "203.0.113.9".parse().unwrap(),
+            None,
+            Uuid::nil(),
+            emitter,
+            std::time::Duration::from_secs(5),
+            false,
+        ));
+        send_packet(&mut client, 7, opcode, &body).await.unwrap();
+        client.flush().await.unwrap();
+        let mut head = [0u8; 16];
+        client.read_exact(&mut head).await.unwrap();
+        let len = i32::from_le_bytes(head[..4].try_into().unwrap()) as usize;
+        assert_eq!(i32::from_le_bytes(head[8..12].try_into().unwrap()), 1);
+        let mut reply = vec![0; len - 16];
+        client.read_exact(&mut reply).await.unwrap();
+        session.abort();
+        (u32::from_le_bytes(head[12..].try_into().unwrap()), reply)
+    }
+
+    fn op_msg(doc: &[u8]) -> Vec<u8> {
+        [&[0u8; 5][..], doc].concat()
+    }
+
+    fn op_query(doc: &[u8]) -> Vec<u8> {
+        [&[0u8; 4][..], b"admin.$cmd\0", &[0; 8][..], doc].concat()
+    }
+
+    #[tokio::test]
+    async fn build_info_reports_the_vulnerable_version() {
+        for name in ["buildInfo", "buildinfo"] {
+            let (opcode, reply) = ask(OP_MSG, op_msg(&command_doc(name))).await;
+            assert_eq!(opcode, OP_MSG);
+            let version = after_key(&reply, 0x02, "version");
+            assert_eq!(&version[4..11], b"7.0.14\0");
+            assert_eq!(after_key(&reply, 0x10, "2")[..4], 14i32.to_le_bytes());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_handshake_carries_the_wire_version_over_both_opcodes() {
+        for (name, primary) in [
+            ("hello", "isWritablePrimary"),
+            ("isMaster", "ismaster"),
+            ("ismaster", "ismaster"),
+        ] {
+            for (opcode, body, want) in [
+                (OP_MSG, op_msg(&command_doc(name)), OP_MSG),
+                (OP_QUERY, op_query(&command_doc(name)), OP_REPLY),
+            ] {
+                let (got, reply) = ask(opcode, body).await;
+                assert_eq!(got, want, "{name}");
+                assert_eq!(after_key(&reply, 0x08, primary)[0], 1, "{name}");
+                assert_eq!(
+                    after_key(&reply, 0x10, "maxWireVersion")[..4],
+                    MAX_WIRE_VERSION.to_le_bytes()
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn another_command_over_op_query_is_refused_as_that_release_refuses_it() {
+        let (opcode, reply) = ask(OP_QUERY, op_query(&command_doc("buildinfo"))).await;
+        assert_eq!(opcode, OP_REPLY);
+        assert_eq!(after_key(&reply, 0x10, "code")[..4], 352i32.to_le_bytes());
+        // Truncated and garbage bodies get the same refusal, never a panic.
+        for body in [vec![], vec![0; 4], vec![0xFF; 40], op_query(&[1, 2])] {
+            assert_eq!(ask(OP_QUERY, body).await.0, OP_REPLY);
+        }
+    }
 
     /// The server side of a loopback connection after the client wrote `chunks`, pausing between
     /// them, and then either half-closed (`eof`) or stayed open.

@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **Every sensor whose protocol carries a version now advertises one with known CVEs.** SSH moves to
+  `8.9p1 Ubuntu-3ubuntu0.7`, before the regreSSHion fix (CVE-2024-6387) that the old banner's
+  `3ubuntu0.10` contained, and the shell's package list moves with it. FTP moves from vsFTPd 3.0.5 to
+  2.3.4 (CVE-2011-2523). MongoDB, which named no version, answers `buildInfo` as 7.0.14
+  (CVE-2025-14847) and carries wire versions, so current drivers go on to log in. MQTT sends
+  `mosquitto version 2.0.11` (CVE-2023-28366) to a subscriber of `$SYS/broker/version`.
 - **New mark** - a honeycomb cell holding a bee, drawn as a single flat SVG in the console's amber
   and brown palette; it replaces the shield favicon (inline `data:` URI, so no new route or CSP
   change) and is kept at `docs/assets/logo.svg`. The same mark now sits beside the wordmark in the console

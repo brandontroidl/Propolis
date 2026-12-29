@@ -124,7 +124,7 @@ contradict each other (`crates/sensor-framework/src/persona.rs`): **Ubuntu
 22.04.4 LTS "Jammy Jellyfish"**, kernel `5.15.0-91-generic`, `#101-Ubuntu SMP`,
 `x86_64` (`crates/sensor-framework/src/persona.rs#OS_PRETTY`, `crates/sensor-framework/src/persona.rs#OS_VERSION`, `crates/sensor-framework/src/persona.rs#KERNEL_RELEASE`, `crates/sensor-framework/src/persona.rs#KERNEL_BUILD`, `crates/sensor-framework/src/persona.rs#ARCH`). Default hostname is `server01`, overridable with
 `PROPOLIS_HOSTNAME` (`crates/sensor-framework/src/persona.rs#DEFAULT_HOSTNAME`, `crates/sensor-framework/src/persona.rs#ENV_HOSTNAME`, `crates/sensor-framework/src/persona.rs#hostname`). The SSH banner default is
-`OpenSSH_8.9p1 Ubuntu-3ubuntu0.10` (`crates/sensor-framework/src/persona.rs#OPENSSH_VERSION`). Helpers produce a consistent
+`OpenSSH_8.9p1 Ubuntu-3ubuntu0.7` (`crates/sensor-framework/src/persona.rs#OPENSSH_VERSION`). Helpers produce a consistent
 `uname -a` string and `/proc/version`; the shell builds its
 `root@<host>:<cwd>#` prompt from that identity and its current state
 (`crates/sensor-framework/src/persona.rs#uname_all`, `crates/sensor-framework/src/persona.rs#proc_version`, `crates/sensor-framework/src/shell/mod.rs#FakeShell::prompt`).
@@ -1255,9 +1255,11 @@ Impersonates **Ubuntu-packaged nginx 1.18.0** (conventional port 80).
 
 ### sensor-ftp
 
-Impersonates **vsFTPd 3.0.5** (conventional port 21).
+Impersonates **vsFTPd 2.3.4** (conventional port 21), the release with the CVE-2011-2523 backdoor.
+The backdoor itself is not emulated: a `USER` name ending in `:)` is recorded like any other, and
+nothing listens on port 6200.
 
-- **Behavior** (`handler.rs`): banner `220 (vsFTPd 3.0.5)`. Verbs
+- **Behavior** (`handler.rs`): banner `220 (vsFTPd 2.3.4)`. Verbs
   (case-insensitive, including the PASV/EPSV and LIST/NLST distinctions: lowercase `pasv`
   gets the 227 reply and lowercase `nlst` the bare-names listing,
   `crates/sensor-ftp/src/handler.rs#handle_connection`): USER→331, PASS→login event + 230 (password
@@ -1442,8 +1444,10 @@ nothing (`crates/sensor-mqtt/src/main.rs#load_config`). It speaks MQTT 3.1
 (`MQIsdp` level 3), 3.1.1 (`MQTT` level 4) and 5.0 (`MQTT` level 5), accepts any credential
 on every connection (the deliberate low-interaction choice: it is what lets the
 post-CONNECT SUBSCRIBE and PUBLISH recon through, and every CONNECT is logged, so a
-brute-force run across connections is captured), and serves nothing: no message is ever
-delivered to a subscriber, retained, or forwarded, no outbound socket is opened, and nothing
+brute-force run across connections is captured), and relays nothing: no message a client
+publishes is ever delivered to a subscriber, retained, or forwarded. The one message it sends is its
+own version, `mosquitto version 2.0.11`, once per SUBSCRIBE that selects `$SYS/broker/version`
+(`crates/sensor-mqtt/src/handler.rs#BROKER_VERSION`). No outbound socket is opened, and nothing
 is executed. A binary PUBLISH payload is quarantined through the framework capture hand-off,
 under the process-wide capture-memory budget, and never run.
 
@@ -1995,7 +1999,7 @@ per-protocol bind var is required.
 | **mysql** (`mysql.rs`) | MySQL 5.7.42 (3306) | Sends a greeting with per-connection random thread id + 20-byte scramble, parses the username from HandshakeResponse41, drops the password → login event (`crates/sensor-cred/src/mysql.rs#handle_connection`, `crates/sensor-cred/src/mysql.rs#build_greeting`). |
 | **mssql** (`mssql.rs`) | SQL Server 2019 (15.0.16.57) TDS (1433) | PreLogin/Login7; parses the UTF-16LE username from Login7, sends LOGINACK (`crates/sensor-cred/src/mssql.rs#handle_connection`, `crates/sensor-cred/src/mssql.rs#parse_login7_username`, `crates/sensor-cred/src/mssql.rs#build_loginack`). |
 | **postgresql** (`postgresql.rs`) | PostgreSQL (5432) | StartupMessage (a GSSENCRequest is declined with `N`; an SSLRequest is declined with `N`, or accepted with `S` when TLS is configured, see below), parses the `user` param, sends AuthenticationMD5Password with a per-connection random salt, reads and discards the PasswordMessage → login event; then AuthenticationOk, a PostgreSQL 14 ParameterStatus set, BackendKeyData and ReadyForQuery, and a query loop: each simple query → `honeypot_command_exec` with the statement text, answered `ERROR 42501 permission denied` and ReadyForQuery, until Terminate, 200 statements, or the byte budget. Extended protocol: Parse records the SQL and answers ParseComplete; Bind, Describe (ParameterDescription then NoData for a statement, NoData for a portal) and Close get their completions; Execute is refused with 42501 and everything after it, a simple Query included, is discarded until Sync. |
-| **mongodb** (`mongodb.rs`) | MongoDB OP_MSG (27017) | Answers isMaster/hello; on saslStart/authenticate extracts the SCRAM `n=<user>` or BSON `user` → login event (`crates/sensor-cred/src/mongodb.rs#handle_connection`, `crates/sensor-cred/src/mongodb.rs#extract_scram_username`, `crates/sensor-cred/src/mongodb.rs#extract_bson_string`). |
+| **mongodb** (`mongodb.rs`) | MongoDB 7.0.14 (27017) | Answers isMaster/hello and buildInfo, over OP_MSG and, as 7.0 does, only the handshake over the legacy OP_QUERY (`crates/sensor-cred/src/mongodb.rs#SERVER_VERSION`); on saslStart/authenticate extracts the SCRAM `n=<user>` or BSON `user` → login event (`crates/sensor-cred/src/mongodb.rs#handle_connection`, `crates/sensor-cred/src/mongodb.rs#extract_scram_username`, `crates/sensor-cred/src/mongodb.rs#extract_bson_string`). |
 
 - Every cred protocol emits `honeypot_connection` + `honeypot_login_attempt`
   (authenticated=true). Username sanitized cap 255. **No spool**; passwords, DES

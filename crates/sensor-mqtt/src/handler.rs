@@ -3,7 +3,8 @@
 //! It records who connects (CONNECT credentials, client id, will topic), what they subscribe to,
 //! and what they publish (topic plus bounded payload metadata), and answers MQTT 3.1, 3.1.1 and
 //! 5.0 so a scanner or client library carries on and reveals intent. It serves nothing: a PUBLISH
-//! is never delivered to any subscriber, retained, or forwarded; there is no broker state; no
+//! is never delivered to any subscriber, retained, or forwarded; there is no broker state; the one
+//! message it ever sends is its own version string ([`BROKER_VERSION`]); no
 //! outbound socket is ever opened; nothing is executed. Any credential is accepted (the deliberate
 //! low-interaction choice: it is what lets the post-CONNECT SUBSCRIBE and PUBLISH recon through).
 //!
@@ -1110,6 +1111,41 @@ fn on_publish(level: u8, pkt: &Packet) -> Outcome {
     }
 }
 
+/// The broker this sensor claims to be, on the topic a real one retains it on: what a scanner
+/// reads to match a version. 2.0.11 is what Ubuntu 22.04 ships, and upstream fixed CVE-2023-28366
+/// after it, in 2.0.16.
+const BROKER_VERSION: &[u8] = b"mosquitto version 2.0.11";
+const VERSION_TOPIC: &[u8] = b"$SYS/broker/version";
+
+/// Whether `filter` selects [`VERSION_TOPIC`]. A filter that starts with a wildcard does not: the
+/// specification keeps `$` topics out of `#` and `+/...`.
+fn selects_version_topic(filter: &[u8]) -> bool {
+    matches!(
+        filter,
+        b"$SYS/#"
+            | b"$SYS/broker/#"
+            | b"$SYS/broker/version"
+            | b"$SYS/broker/+"
+            | b"$SYS/+/version"
+    )
+}
+
+/// The retained PUBLISH (QoS 0) a broker sends a new subscriber of [`VERSION_TOPIC`].
+fn version_publish(level: u8) -> Vec<u8> {
+    let props = usize::from(level == 5);
+    let mut out = vec![0x31];
+    out.extend(encode_varint(
+        2 + VERSION_TOPIC.len() + props + BROKER_VERSION.len(),
+    ));
+    out.extend_from_slice(&(VERSION_TOPIC.len() as u16).to_be_bytes());
+    out.extend_from_slice(VERSION_TOPIC);
+    if level == 5 {
+        out.push(0x00);
+    }
+    out.extend_from_slice(BROKER_VERSION);
+    out
+}
+
 fn on_subscribe(level: u8, body: &[u8]) -> Outcome {
     let Some(sub) = parse_subscribe(level, body) else {
         return Outcome::reject("malformed_subscribe");
@@ -1138,6 +1174,10 @@ fn on_subscribe(level: u8, body: &[u8]) -> Outcome {
         reply.push(0x00);
     }
     reply.extend_from_slice(&granted);
+    // Once, however many filters select it, so a packed SUBSCRIBE cannot multiply the reply.
+    if sub.filters.iter().any(|(f, _)| selects_version_topic(f)) {
+        reply.extend(version_publish(level));
+    }
     let mut metadata = serde_json::json!({
         "protocol_label": PROTOCOL_LABEL,
         "command": "SUBSCRIBE",
@@ -2618,6 +2658,46 @@ mod tests {
             let raw: Vec<u8> = (0..len).map(|_| next() as u8).collect();
             let p = parse_properties(&raw);
             assert!(p.user_properties.len() <= MAX_LOGGED_USER_PROPERTIES);
+        }
+    }
+
+    #[test]
+    fn a_subscriber_to_the_version_topic_is_sent_one_vulnerable_version() {
+        let subscribe = |level: u8, filters: &[&str]| {
+            let mut body = vec![0, 9];
+            if level == 5 {
+                body.push(0);
+            }
+            for f in filters {
+                body.extend_from_slice(&(f.len() as u16).to_be_bytes());
+                body.extend_from_slice(f.as_bytes());
+                body.push(0);
+            }
+            on_subscribe(level, &body).reply
+        };
+        let count = |reply: &[u8]| {
+            reply
+                .windows(BROKER_VERSION.len())
+                .filter(|w| *w == BROKER_VERSION)
+                .count()
+        };
+        for level in [4, 5] {
+            for f in ["$SYS/#", "$SYS/broker/version", "$SYS/broker/#"] {
+                let reply = subscribe(level, &[f]);
+                assert_eq!(count(&reply), 1, "{f} at level {level}");
+                let publish = version_publish(level);
+                assert!(reply.ends_with(&publish));
+                assert_eq!(usize::from(publish[1]), publish.len() - 2);
+            }
+            assert_eq!(
+                count(&subscribe(level, &["$SYS/#", "$SYS/#", "$SYS/broker/#"])),
+                1
+            );
+            // `#` does not cover `$` topics.
+            assert_eq!(
+                count(&subscribe(level, &["#", "+/broker/version", "a/b"])),
+                0
+            );
         }
     }
 }

@@ -44,7 +44,11 @@ pub const GCC_BUILD: &str =
 
 /// The OpenSSH version string that ships on THIS distro (jammy's `openssh-server`), used as the SSH
 /// banner default so the advertised version and the shell's `/etc/os-release` cannot contradict.
-pub const OPENSSH_VERSION: &str = "OpenSSH_8.9p1 Ubuntu-3ubuntu0.10";
+///
+/// The revision is chosen to be exploitable on paper: `3ubuntu0.7` is the last one before Ubuntu
+/// fixed CVE-2024-6387 (regreSSHion) in `3ubuntu0.10` (USN-6859-1), so a scanner that matches the
+/// package version lists this host. Do not move it to a fixed revision.
+pub const OPENSSH_VERSION: &str = "OpenSSH_8.9p1 Ubuntu-3ubuntu0.7";
 
 /// The impersonated hostname, from `PROPOLIS_HOSTNAME` or the default. Resolved per call (cheap);
 /// callers that bake it into a per-session snapshot should resolve once at session start.

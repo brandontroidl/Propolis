@@ -34,12 +34,13 @@ const MAX_STOR_DRAIN: usize = 10_000_000;
 /// `MAX_LINE_LEN` and the largest reply (FEAT) is under 200 bytes, so a real client never fills it.
 const CONTROL_SOCKET_BUFFER_BYTES: u32 = 16 * 1024;
 
-// Impersonate vsFTPd 3.0.5 end to end: the banner, the FEAT block, and every response string below
+// Impersonate vsFTPd 2.3.4, the release whose download was replaced with a backdoored one
+// (CVE-2011-2523), because scanners and exploit kits look for exactly that banner: the banner, the FEAT block, and every response string below
 // are that daemon's real output. A banner that matches no daemon - or a banner and FEAT that do not
 // belong to the same daemon - is itself the fingerprint.
-const BANNER: &[u8] = b"220 (vsFTPd 3.0.5)\r\n";
+const BANNER: &[u8] = b"220 (vsFTPd 2.3.4)\r\n";
 
-// vsftpd 3.0.5's FEAT, limited to what this sensor actually backs (SIZE/MDTM/REST are implemented
+// vsftpd's FEAT, limited to what this sensor actually backs (SIZE/MDTM/REST are implemented
 // below; EPRT is omitted since active mode is not supported). With ssl_enable vsftpd also lists the
 // TLS verbs, so they appear only when this sensor really answers them.
 const FEAT_PLAIN: &[u8] =

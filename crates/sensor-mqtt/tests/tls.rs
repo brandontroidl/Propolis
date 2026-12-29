@@ -247,6 +247,10 @@ async fn mqtt_311_session_over_tls_answers_and_tags_every_event() {
     sub.push(0x01);
     c.write_all(&packet(0x82, &sub)).await.unwrap();
     assert_eq!(read_n(&mut c, 5).await, vec![0x90, 0x03, 0x00, 0x01, 0x01]);
+    assert_eq!(
+        read_n(&mut c, 47).await,
+        b"\x31\x2D\x00\x13$SYS/broker/versionmosquitto version 2.0.11"
+    );
 
     let mut publish = lenp(b"cmd/exec");
     publish.extend_from_slice(&[0xAB, 0xCD]);

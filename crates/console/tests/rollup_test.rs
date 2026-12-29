@@ -205,6 +205,17 @@ async fn the_folded_tables_equal_the_ledger_grouped_by_hour(pool: PgPool) {
     assert_eq!(cursor, newest);
 }
 
+/// One `event_hour_listener` row: hour, sensor, protocol, local port, collector, events, newest.
+type RollupRow = (
+    chrono::DateTime<chrono::Utc>,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    chrono::DateTime<chrono::Utc>,
+);
+
 /// Migration 0029's backfill and the fold are two writers of the same table, so they must agree:
 /// running the migration's own SQL again over a folded ledger rebuilds exactly the rows the fold
 /// made, collectors included, and puts the cursor at the newest event.
@@ -215,15 +226,7 @@ async fn the_collector_migration_rebuilds_what_the_fold_built(pool: PgPool) {
     rollup::refresh_with(&pool, 1000, 100).await.unwrap();
     let snapshot = "SELECT hour, sensor, protocol::text, local_port, collector, events, last_event_at \
                     FROM event_hour_listener";
-    let before: Vec<(
-        chrono::DateTime<chrono::Utc>,
-        String,
-        String,
-        String,
-        String,
-        i64,
-        chrono::DateTime<chrono::Utc>,
-    )> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let before: Vec<RollupRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{snapshot} ORDER BY 1, 2, 3, 4, 5"
     )))
     .fetch_all(&pool)
@@ -244,15 +247,7 @@ async fn the_collector_migration_rebuilds_what_the_fold_built(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let after: Vec<(
-        chrono::DateTime<chrono::Utc>,
-        String,
-        String,
-        String,
-        String,
-        i64,
-        chrono::DateTime<chrono::Utc>,
-    )> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let after: Vec<RollupRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{snapshot} ORDER BY 1, 2, 3, 4, 5"
     )))
     .fetch_all(&pool)

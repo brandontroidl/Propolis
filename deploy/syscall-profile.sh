@@ -105,7 +105,7 @@ for trace in "$@"; do
 done
 
 # Set arithmetic in sort -u: the floor, then every traced call, each name once.
-set_list="$(printf '%s\n' $FLOOR "$all" | tr -s ' \n' '\n\n' | sed '/^$/d' | LC_ALL=C sort -u)"
+set_list="$(printf '%s\n' "$FLOOR" "$all" | tr -s '[:space:]' '\n' | sed '/^$/d' | LC_ALL=C sort -u)"
 
 if [ "$LIST" -eq 1 ]; then
     printf '%s\n' "$set_list"

@@ -868,7 +868,9 @@ async fn handle_session(
     let budget = ConnectionBudget::with_command_gate(budget_limits, command_events);
     // The one filesystem of this connection: every shell and exec opens a share of it, so a file
     // written on one channel is readable on the next, and a new connection starts clean.
-    let base_fs = FakeFs::new().with_budget(budget.clone());
+    let base_fs = FakeFs::new()
+        .with_canaries(source_ip)
+        .with_budget(budget.clone());
 
     // RFC 4254 permits several channels on one connection. Keep their handlers and independent
     // flow-control windows separate, with a hard cap so OPEN floods cannot pin unbounded shells.

@@ -45,11 +45,11 @@ record v20.1 and the ids needed no change.
 
 ## What the tagger covers today
 
-The rule table has 29 rules over 21 technique ids: T1005, T1033, T1037.004, T1053.003,
-T1057, T1059, T1059.004, T1070.004, T1082, T1083, T1098, T1098.004, T1105, T1110, T1136,
-T1190, T1222.002, T1496.001, T1543.002, T1685 and T1686. It reads commands from the shell and
-database sensors, downloads and uploads, the `ssh_brute_force` signal and the HTTP sensor's
-attack classes.
+The rule table has 35 rules over 26 technique ids: T1003.008, T1005, T1033, T1037.004,
+T1053.003, T1057, T1059, T1059.004, T1070.004, T1078, T1082, T1083, T1098, T1098.004, T1105, T1110,
+T1136, T1190, T1222.002, T1496.001, T1543.002, T1552.001, T1552.003, T1552.004, T1685 and T1686. It
+reads commands from the shell and database sensors, downloads and uploads, the `ssh_brute_force`
+signal, the HTTP sensor's attack classes and uploaded file names, and logins with a canary.
 
 Which sensors give command text is narrower than the sensor list suggests:
 
@@ -77,7 +77,7 @@ The verdict is one of Covered, Partial, Weak, Limited by design or Invisible.
 | Privilege escalation (TA0004) | Attempted commands only | T1098.004, T1053.003, T1543.002 and T1037.004 also sit under this tactic, but nothing infers an escalation | Weak |
 | Stealth (TA0005) | File deletion commands | T1070.004 | Partial |
 | Defense impairment (TA0112) | Firewall, security-tool and permission commands | T1686, T1685, T1222.002 | Partial |
-| Credential access (TA0006) | Passwords tried (never stored); reads of fake `/etc/shadow` | T1110 from the `ssh_brute_force` signal only | Limited by design |
+| Credential access (TA0006) | Passwords tried (never stored); reads of fake `/etc/shadow` and of planted [canary](../operations/canaries.md) files | T1110 from the `ssh_brute_force` signal; T1003.008 and T1552 for reads of credential files | Partial |
 | Discovery (TA0007) | Enumeration commands | T1033, T1057, T1082, T1083 | Covered for host discovery |
 | Lateral movement (TA0008) | Nothing | Nothing | Invisible |
 | Collection (TA0009) | SQL file reads on `postgresql` | T1005 | Partial |
@@ -106,8 +106,7 @@ and use inside the honeypot.
 
 - **Would add coverage:** sensors that record commands after login on `mysql`, `mssql`,
   `mongodb` and `vnc`, which answer the login and record nothing after it
-  (`crates/review/src/attack/rules.rs#SQL_SENSORS` already names the SQL ones). Classifying
-  HTTP uploads as uploads (finding 5).
+  (`crates/review/src/attack/rules.rs#SQL_SENSORS` already names the SQL ones).
 - **Supports a classification:** an `http_attack` class on the request, or an accepted
   credential followed by a command.
 - **Stays inference:** whether the exploit would have worked on a real host. The sensors accept
@@ -151,14 +150,13 @@ and use inside the honeypot.
 
 ### Credential access
 
-- **Would add coverage:** synthetic canary credentials planted where a source would read them
-  (see finding 3), and a rule for reads of credential files such as `/etc/shadow`, which is
-  served from the fake filesystem with a synthetic root hash
-  (`crates/sensor-framework/src/etc.rs`) and tagged by no rule today.
+- **Would add coverage:** a planted SSH private key, recognised when it is offered. The passwords in
+  [canary credentials](../operations/canaries.md) and the rules for reads of credential files are in
+  place (findings 3 and 4).
 - **Supports a classification:** a command reading a credential path, and later a login
   with a planted credential, joined by the canary id.
-- **Stays inference:** that two sources share a credential. Passwords are never stored, by
-  design, so reuse cannot be correlated.
+- **Stays inference:** that two sources share a credential that was not planted here. Passwords
+  are never stored, by design, so its reuse cannot be correlated.
 
 ### Discovery
 
@@ -194,8 +192,7 @@ and use inside the honeypot.
 
 ### Exfiltration
 
-- **Would add coverage:** HTTP upload classification (finding 5), and a decoy that holds data
-  worth taking.
+- **Would add coverage:** a decoy that holds data worth taking.
 - **Supports a classification:** a captured upload with its hash and the originating session.
 - **Stays inference:** that an upload is exfiltration and not tool delivery. The tag cannot tell
   direction of intent.
@@ -216,16 +213,16 @@ and use inside the honeypot.
    (`docs/reference/attack-tagging.md`). Closed in the unreleased tree.
 2. **No lateral-movement evidence exists.** That is a property of a single-host honeypot, not
    a defect, but the lifecycle view should say so rather than imply coverage.
-3. **Credential reuse cannot be correlated.** Passwords are never stored, which is a
-   deliberate invariant. Correlating reuse would need synthetic canary credentials issued by
-   the sensors, and that is a design decision for the operator.
-4. **Credential discovery in the fake filesystem is not tagged.** Traced against the source:
-   the fake host holds `/etc/shadow` with a synthetic root hash and an empty `/root/.ssh`
-   (`crates/sensor-framework/src/fakefs.rs`), and the rule table has no rule for reading
-   credential files (no T1552 or T1003 ids). A source that reads them leaves a
-   `honeypot_command_exec` event and no tag.
-5. **Exfiltration over HTTP** is untagged because upload forms are not classified as uploads
-   by the HTTP sensor.
+3. **Credential reuse can be correlated only for planted passwords.** Passwords are never stored,
+   which is a deliberate invariant. [Canary credentials](../operations/canaries.md) keep it: a sensor
+   recognises a password it planted and records who was shown it, never the password. Off until a
+   key is set.
+4. **Credential discovery in the fake filesystem was not tagged; now it is.** Four rules tag reads
+   of `/etc/shadow` (T1003.008), credential files (T1552.001), shell history (T1552.003) and private
+   keys (T1552.004). They read the command, so a file the fake host does not have is tagged too.
+5. **Uploads over HTTP were not told from other requests; now they are.** The sensor records the
+   file's name as `http_upload` and the `http-upload` rule tags it. The content stays a preview in the
+   event and is not captured as a sample.
 6. **`honeypot_session_end` is telemetry.** It never scores, so session length does not
    contribute to any lifecycle stage.
 7. **The matrix version in the code was behind.** `MATRIX_VERSION` said v19.2 and the current
@@ -235,8 +232,7 @@ and use inside the honeypot.
 ## Candidate work
 
 1. Done: an ATT&CK rule for `http_attack` classes (finding 1).
-2. Classify HTTP uploads as uploads (finding 5).
-3. Decide whether canary credentials are acceptable under the never-store invariant
-   (finding 3).
+2. Done: HTTP uploads are recorded and tagged (finding 5).
+3. Done: canary credentials that keep the never-store invariant (finding 3).
 4. Done: `MATRIX_VERSION` and `docs/reference/attack-tagging.md` are at v20.1 (finding 7).
-5. Add a rule for reads of credential files (finding 4), if the operator wants that stage tagged.
+5. Done: rules for reads of credential files (finding 4).

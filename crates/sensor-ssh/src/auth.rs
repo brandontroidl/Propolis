@@ -10,7 +10,8 @@
 //!
 //! **The password invariant.** A submitted password is read only far enough to advance the
 //! parser past it - the wire format is length-prefixed, so skipping it without reading its bytes
-//! is not possible - and the returned value is never stored on `AuthState`, never logged, and
+//! is not possible - and compared once with the canaries this deployment planted
+//! (`sensor_framework::canary`). The returned value is never stored on `AuthState`, never logged, and
 //! never placed in any field of any `SensorEvent`. `password_never_in_event` in
 //! `tests/auth_test.rs` asserts this at the serialized-JSON level, not just against the typed
 //! struct, so a future field addition cannot reintroduce it silently.
@@ -203,14 +204,15 @@ impl AuthState {
     /// response payload and the `honeypot_login_attempt` event to emit.
     ///
     /// The password (present only when `method == "password"`) is read by
-    /// `parse_userauth_request` solely to advance the parser past it in the wire format; the
-    /// local binding below (`_password`) is never read again and is dropped when this call
-    /// returns. It is never stored on `self`, never logged, and never reaches `metadata`.
+    /// `parse_userauth_request` to advance the parser past it in the wire format, and compared once
+    /// with the canaries this deployment planted (`sensor_framework::canary::note`); the local
+    /// binding is dropped when this call returns. It is never stored on `self`, never logged, and
+    /// never reaches `metadata`.
     pub fn handle_userauth(
         &mut self,
         payload: &[u8],
     ) -> Result<(Vec<u8>, Vec<SensorEvent>), AuthError> {
-        let (username_raw, _service, method_raw, _password) = parse_userauth_request(payload)?;
+        let (username_raw, _service, method_raw, password) = parse_userauth_request(payload)?;
 
         let method = sanitize_value(
             &String::from_utf8_lossy(&method_raw),
@@ -235,7 +237,7 @@ impl AuthState {
         self.username = Some(username.clone());
         self.authenticated = true;
 
-        let event = SensorEvent {
+        let mut event = SensorEvent {
             v: WIRE_VERSION,
             source_ip: self.source_ip,
             wan_ip: self.wan_ip,
@@ -254,6 +256,8 @@ impl AuthState {
             occurrence_id: None,
             reply: None,
         };
+
+        sensor_framework::canary::note(&mut event, &password);
 
         // Always accept: see the module doc for why.
         let response = vec![SSH_MSG_USERAUTH_SUCCESS];

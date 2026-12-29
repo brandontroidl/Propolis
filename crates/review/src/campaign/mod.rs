@@ -664,6 +664,10 @@ impl Batch {
         if !self.replay {
             self.scan_window(tx, event).await?;
         }
+        let canary = attack::tag_canary(&event.metadata);
+        if !canary.is_empty() {
+            self.tag(tx, event, canary).await?;
+        }
         match event.signal.as_str() {
             "honeypot_command_exec" if event.sensor == attack::HTTP_SENSOR => {
                 // A request has no command line; the sensor's own classification is the evidence.

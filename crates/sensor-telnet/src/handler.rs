@@ -148,17 +148,20 @@ pub async fn handle_connection<S>(
         return;
     }
     // The password is read only far enough to advance past the login prompt - mirrors
-    // sensor-ssh's `auth.rs` password invariant. It is never stored beyond this local binding,
+    // sensor-ssh's `auth.rs` password invariant. It is compared once with the canaries this
+    // deployment planted (`sensor_framework::canary::note`), never stored beyond this local binding,
     // never logged, and never placed in any event field; it is dropped the moment this
     // connection's stack frame moves past this point.
-    let Some(_password) = reader.read_line(&mut stream, false).await else {
+    let Some(password) = reader.read_line(&mut stream, false).await else {
         return;
     };
 
     // Accept all credentials unconditionally - see the design spec's "Accept all credentials,
     // emit honeypot_login_attempt (authenticated=true)". There is nothing behind this honeypot
     // worth gatekeeping; the goal is to let the attacker reach the shell and reveal intent.
-    let login_event = login_event(source_ip, wan_ip, &username, session_id);
+    let mut login_event = login_event(source_ip, wan_ip, &username, session_id);
+    sensor_framework::canary::note(&mut login_event, password.as_bytes());
+    drop(password);
     if emitter.append(&login_event).await.is_err() {
         tracing::error!(%peer_addr, "telnet: failed to append login event");
     }
@@ -170,7 +173,8 @@ pub async fn handle_connection<S>(
         protocol_label: PROTOCOL_LABEL.to_string(),
         session_id: Some(session_id),
     };
-    let shell = FakeShell::new(FakeFs::new(), ctx).with_budget(budget.clone());
+    let shell =
+        FakeShell::new(FakeFs::new().with_canaries(source_ip), ctx).with_budget(budget.clone());
 
     if write_telnet_data(
         &mut stream,

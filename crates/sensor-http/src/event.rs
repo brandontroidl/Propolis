@@ -6,7 +6,7 @@
 
 use std::net::IpAddr;
 
-use sensor_framework::{Uuid, sanitize_value};
+use sensor_framework::{Uuid, canary, sanitize_value};
 use sensor_wire::{
     PROTO_TCP, SIGNAL_HONEYPOT_COMMAND_EXEC, SIGNAL_HONEYPOT_CONNECTION, SensorEvent, WIRE_VERSION,
 };
@@ -33,6 +33,8 @@ pub struct RequestFacts<'a> {
     /// Bytes of body the request declared, and bytes of it that arrived.
     pub body_declared: usize,
     pub body_received: usize,
+    /// Whether the request went on to a real site, where sending a file is ordinary use.
+    pub forwarded: bool,
 }
 
 pub fn connection_event(
@@ -151,6 +153,27 @@ pub fn request_event(
             MAX_BODY_CAPTURE.min(4096),
         );
         metadata["body_preview"] = serde_json::Value::String(body_preview);
+    }
+    // A file sent to the server: in a form, or as the whole body of a PUT. The name is what the
+    // client says; the content is in the preview above, not captured as a sample.
+    // Not recorded for a forwarded request: an upload to a real site says nothing about the client.
+    let upload = match facts.method {
+        _ if facts.forwarded => None,
+        "PUT" if facts.body_received > 0 => facts.path.rsplit('/').next().map(str::to_string),
+        _ => (facts.header)("content-type")
+            .and_then(|kind| redact::multipart_file(&body_text, &kind)),
+    };
+    if let Some(name) = upload.filter(|name| !name.is_empty()) {
+        metadata["http_upload"] = serde_json::Value::String(sanitize_value(&name, 255));
+    }
+    if let Some(hit) = canary::active().and_then(|c| {
+        let basic = (facts.header)("authorization").and_then(|v| redact::basic_password(&v));
+        basic
+            .and_then(|p| c.check(&p))
+            .or_else(|| c.find(facts.query.unwrap_or_default()))
+            .or_else(|| c.find(&body_text))
+    }) {
+        canary::record(&mut metadata, &hit);
     }
     if credentials_redacted {
         metadata["credentials_redacted"] = serde_json::Value::Bool(true);

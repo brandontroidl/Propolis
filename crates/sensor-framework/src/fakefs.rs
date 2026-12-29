@@ -500,6 +500,9 @@ pub struct FakeFs {
     /// and removals land in the overlay above it. Per instance, never shared: each shell's
     /// process table is its own.
     generated: HashMap<String, Node>,
+    /// Canary files this connection's source is shown ([`crate::canary`]), by physical path. Empty
+    /// without a key. Files the box shipped, so not session files and never charged.
+    planted: Arc<HashMap<String, Node>>,
     /// The time a write stamps on what it writes: the session's clock, so a file written now
     /// lists with today's date (a fixed 2024 date on a file the attacker just wrote was a tell).
     clock: FsClock,
@@ -657,6 +660,7 @@ impl FakeFs {
             persistent: Arc::new(Mutex::new(Persistent::default())),
             budget: ConnectionBudget::new(BudgetLimits::default()),
             generated: HashMap::new(),
+            planted: Arc::default(),
             clock: chrono::Utc::now,
         }
     }
@@ -671,8 +675,27 @@ impl FakeFs {
             persistent: Arc::clone(&self.persistent),
             budget: Arc::clone(&self.budget),
             generated: HashMap::new(),
+            planted: Arc::clone(&self.planted),
             clock: self.clock,
         }
+    }
+
+    /// This filesystem holding the canary files `reader` is shown; unchanged when no canary key is
+    /// set. Call it before sharing.
+    pub fn with_canaries(mut self, reader: std::net::IpAddr) -> Self {
+        if let Some(canaries) = crate::canary::active() {
+            self.planted = Arc::new(
+                canaries
+                    .shell_files(reader)
+                    .into_iter()
+                    .map(|(path, text)| {
+                        let node = Node::regular(Blob::from_bytes(text), MODE_REGULAR | 0o600);
+                        (path.to_string(), node)
+                    })
+                    .collect(),
+            );
+        }
+        self
     }
 
     /// Stamp writes with `clock` instead of the system clock. A shell with a fixed clock (a
@@ -1295,6 +1318,7 @@ impl FakeFs {
             .nodes
             .get(physical)
             .or_else(|| self.snapshot.nodes.get(physical))
+            .or_else(|| self.planted.get(physical))
             .or_else(|| self.generated.get(physical))
     }
 
@@ -1504,6 +1528,7 @@ impl FakeFs {
         let mut generated: Vec<&str> = self
             .generated
             .keys()
+            .chain(self.planted.keys())
             .filter_map(|key| key.strip_prefix(&prefix))
             .filter(|name| !name.is_empty() && !name.contains('/'))
             .collect();

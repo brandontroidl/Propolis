@@ -147,6 +147,14 @@ console rDNS parse booleans more broadly (called out below).
 - Validation: trimmed; blank after trim → default (`sensor-framework/src/persona.rs#hostname`). Always
   resolves.
 
+### `PROPOLIS_CANARY_KEY`
+- Read by: `sensor-framework::canary::active()`
+  (`crates/sensor-framework/src/canary.rs#active`); used by the SSH, telnet, HTTP, FTP, SMTP, Redis,
+  MQTT and credential sensors. Set it in `/etc/propolis/canary.env`, which their units share.
+- Required: no. Unset or blank turns [canary credentials](../operations/canaries.md) off.
+- Validation: trimmed; shorter than 32 characters is logged as an error and leaves them off. Use the
+  same value on every host. **Secret**: whoever has it can tell a canary from a real password.
+
 ### `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`
 - Read by: `reqwest` itself when each HTTP client is built, not by Propolis
   config code. Upper case wins over lower case (`http_proxy` and the rest).

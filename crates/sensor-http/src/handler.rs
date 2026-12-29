@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 
+use sensor_framework::canary;
 use sensor_framework::listener::normalize_dual_stack;
 use sensor_framework::session_memory::{self, AccountRef};
 use sensor_framework::{ConnectionBounds, EventEmitter, Uuid, WanResolver};
@@ -186,6 +187,7 @@ pub async fn handle_connection<S>(
                 body: &request.body,
                 body_declared: request.body_declared,
                 body_received: request.body_received,
+                forwarded: false,
             },
             source_ip,
             wan_ip,
@@ -207,7 +209,11 @@ pub async fn handle_connection<S>(
         } else if request.body_received < request.body_declared {
             None
         } else {
-            Some(build_response(&request.method(), &request.path()))
+            Some(build_response(
+                &request.method(),
+                &request.path(),
+                source_ip,
+            ))
         };
         // The header block and the body are in the event now; they are not held while it is
         // written or the reply is sent.
@@ -240,7 +246,11 @@ fn http_date_now() -> String {
 /// 404, and any other method is nginx's 405. Deferred as documented low-interaction limits, not
 /// folded in here: keep-alive, echoing/validating the request's HTTP version, conditional (If-*) and
 /// Range requests, and chunked request bodies.
-fn build_response(method: &str, path: &str) -> Vec<u8> {
+///
+/// With a canary key set, `/.env` is there too, holding the canary `reader` is shown
+/// (`sensor_framework::canary`); nginx serves a name with no extension it knows as
+/// `application/octet-stream`.
+fn build_response(method: &str, path: &str, reader: IpAddr) -> Vec<u8> {
     let date = http_date_now();
     let is_head = method == "HEAD";
 
@@ -249,9 +259,16 @@ fn build_response(method: &str, path: &str) -> Vec<u8> {
         return error_response("405 Not Allowed", NGINX_405_HTML, &date, false);
     }
 
+    let env_file = canary::active()
+        .filter(|_| path == "/.env")
+        .map(|c| c.web_env(reader));
     let (content_type, body): (&str, &[u8]) = match path {
         "/" => ("text/html", RESPONSE_200_HTML.as_bytes()),
         "/robots.txt" => ("text/plain", RESPONSE_ROBOTS.as_bytes()),
+        "/.env" if env_file.is_some() => (
+            "application/octet-stream",
+            env_file.as_deref().unwrap_or_default().as_bytes(),
+        ),
         _ => return error_response("404 Not Found", NGINX_404_HTML, &date, is_head),
     };
 

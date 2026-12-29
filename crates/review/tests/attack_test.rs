@@ -755,3 +755,43 @@ async fn an_http_exploit_attempt_is_tagged_on_its_session_and_a_bare_probe_is_no
     .unwrap();
     assert_eq!(others, 0);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_login_with_a_canary_is_tagged_with_who_read_it_and_an_ordinary_login_is_not(
+    pool: PgPool,
+) {
+    migrate(&pool).await;
+    for (ip, sensor, metadata) in [
+        (
+            "198.51.100.7",
+            "ssh",
+            json!({ "username": "deploy", "canary": { "planted": "web-env", "read_by": "203.0.113.5" } }),
+        ),
+        ("198.51.100.8", "ssh", json!({ "username": "root" })),
+    ] {
+        append(
+            &pool,
+            ip,
+            sensor,
+            SignalType::HoneypotLoginAttempt,
+            t0(),
+            metadata,
+            Some(Uuid::now_v7()),
+        )
+        .await;
+    }
+    index_all(&pool).await;
+    let tags: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT host(source_ip), technique_id, matched FROM attack_tag")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        tags,
+        [(
+            "198.51.100.7".to_string(),
+            "T1078".to_string(),
+            "web-env read by 203.0.113.5".to_string()
+        )]
+    );
+}

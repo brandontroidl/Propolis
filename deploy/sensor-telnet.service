@@ -7,6 +7,8 @@ After=network.target
 Type=simple
 User=propolis-telnet
 Group=propolis-telnet
+# The shared canary key (docs/operations/canaries.md); absent unless canaries are on.
+EnvironmentFile=-/etc/propolis/canary.env
 EnvironmentFile=/etc/propolis/telnet.env
 ExecStart=/usr/local/bin/sensor-telnet
 Restart=always

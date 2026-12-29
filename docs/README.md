@@ -28,6 +28,7 @@ for everything else.
   [health and observability](operations/health-and-observability.md),
   [live watch](operations/live-watch.md),
   [campaigns and indicators](operations/campaigns.md),
+  [canary credentials](operations/canaries.md),
   [HTTP monitor behind an existing web server](operations/http-monitor-proxy.md),
   [HTTP in-path proxy in front of an existing web server](operations/http-in-path-proxy.md),
   [retention](operations/retention.md),

@@ -188,6 +188,17 @@ impl FakeShell {
         CommandResult::stderr(127, self.not_found("history"))
     }
 
+    /// What an interactive bash does at login: `history` starts with the lines of
+    /// `~/.bash_history`, so the two cannot disagree. The stock box has no such file.
+    pub(super) fn load_history(&mut self) {
+        if let Ok(saved) = self.fs.read_all("/root/.bash_history", 4096) {
+            self.history = String::from_utf8_lossy(&saved)
+                .lines()
+                .map(str::to_string)
+                .collect();
+        }
+    }
+
     /// Note a line typed at the interactive login shell, as bash with Ubuntu's stock
     /// `HISTCONTROL=ignoreboth` does: a line starting with a space is not kept, nor a repeat of
     /// the line before it. A login shell without a terminal is not interactive and keeps none.

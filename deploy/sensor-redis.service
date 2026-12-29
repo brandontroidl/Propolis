@@ -7,6 +7,8 @@ After=network.target
 Type=simple
 User=propolis-redis
 Group=propolis-redis
+# The shared canary key (docs/operations/canaries.md); absent unless canaries are on.
+EnvironmentFile=-/etc/propolis/canary.env
 EnvironmentFile=/etc/propolis/redis.env
 ExecStart=/usr/local/bin/sensor-redis
 Restart=always

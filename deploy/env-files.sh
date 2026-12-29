@@ -12,7 +12,8 @@
 # and edits land in a file that is already closed.
 #
 # WHAT IT DOES.
-#   - Creates each missing service env file (propolis.env and one per sensor) EMPTY, root:root,
+#   - Creates each missing service env file (propolis.env, one per sensor, and the canary.env the
+#     login-taking sensors share, where empty means no canaries) EMPTY, root:root,
 #     0600. It writes no value: what goes in is the operator's. A unit started before the file is
 #     filled in loads no variables, which config-check.sh reports as a missing bind or setting,
 #     where a missing file would have stopped the unit at systemd's own check.
@@ -38,8 +39,8 @@ set -euo pipefail
 ENV_DIR="${1:-/etc/propolis}"
 DRY_RUN="${DRY_RUN:-0}"
 
-# One per unit that names an EnvironmentFile= under /etc/propolis in deploy/*.service.
-SERVICE_ENV_FILES=(propolis catchall ssh telnet redis adb http ftp smtp tftp mqtt dns cred)
+# Every file a unit names as EnvironmentFile= under /etc/propolis in deploy/*.service.
+SERVICE_ENV_FILES=(propolis canary catchall ssh telnet redis adb http ftp smtp tftp mqtt dns cred)
 # Written by their own scripts at the modes config-check.sh allows them.
 OWN_MODE_FILES=(watch.env fleet-listeners.env)
 

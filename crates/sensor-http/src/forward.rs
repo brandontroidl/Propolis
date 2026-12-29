@@ -516,6 +516,7 @@ async fn record(ctx: &Ctx, snap: &Snapshot, capture: &Mutex<Capture>, client: Op
             body: &body,
             body_declared: snap.declared,
             body_received: seen,
+            forwarded: true,
         },
         client,
         ctx.wan_ip,

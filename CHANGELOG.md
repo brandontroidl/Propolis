@@ -46,6 +46,13 @@
 
 ### Added
 
+- **Canary credentials** - made-up passwords in `/.env`, the fake shell's history and `/root/.my.cnf`.
+  A login with one, on any sensor or site sharing `PROPOLIS_CANARY_KEY`, records where it was planted
+  and which address was shown it. Passwords are still never stored. Off until the key is set
+  (`docs/operations/canaries.md`).
+- **ATT&CK tags for credential theft and HTTP uploads** - reads of `/etc/shadow`, credential files, shell
+  history and private keys, files sent to the HTTP sensor (`http_upload`), and logins with a canary: 35
+  rules, from 29.
 - **A collector can be added or cut off alone** - `provision-certs` keeps the CA's key (`ca.key`), so
   `--add-collector` issues one more certificate with nothing else reinstalled, and
   `--revoke-collector` puts one on a standard revocation list the gateway enforces

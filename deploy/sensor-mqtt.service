@@ -16,6 +16,8 @@ After=network.target
 Type=simple
 User=propolis-mqtt
 Group=propolis-mqtt
+# The shared canary key (docs/operations/canaries.md); absent unless canaries are on.
+EnvironmentFile=-/etc/propolis/canary.env
 EnvironmentFile=/etc/propolis/mqtt.env
 ExecStart=/usr/local/bin/sensor-mqtt
 Restart=always

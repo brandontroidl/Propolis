@@ -22,9 +22,19 @@ fn fired(scope: Scope, sample: &str) -> Vec<&'static str> {
         Scope::Signal => tag_signal(sample),
         Scope::Indicator => tag_indicators(&ioc::extract_from_command(sample)),
         // The sample is the comma-separated class list the http sensor records.
-        Scope::Http => tag_http(&serde_json::json!({
-            "http_attack": sample.split(',').collect::<Vec<_>>()
-        })),
+        Scope::Http => match sample.strip_prefix("upload:") {
+            Some(name) => tag_http(&serde_json::json!({ "http_upload": name })),
+            None => tag_http(&serde_json::json!({
+                "http_attack": sample.split(',').collect::<Vec<_>>()
+            })),
+        },
+        // `place reader`, as the sensors record a canary.
+        Scope::Canary => {
+            let (planted, read_by) = sample.split_once(' ').unzip();
+            tag_canary(&serde_json::json!({
+                "canary": { "planted": planted, "read_by": read_by }
+            }))
+        }
     };
     matches.into_iter().map(|m| m.rule).collect()
 }
@@ -329,6 +339,40 @@ const POSITIVE: &[(&str, &[&str])] = &[
             "exploit_probe",
         ],
     ),
+    ("http-upload", &["upload:shell.php"]),
+    (
+        "password-file-read",
+        &[
+            "cat /etc/shadow",
+            "sudo cat /etc/shadow; id",
+            "grep root /etc/shadow-",
+            "cp /etc/gshadow /tmp/x",
+            "wc -l < /etc/shadow",
+        ],
+    ),
+    (
+        "credential-file-read",
+        &[
+            "cat /var/www/html/.env",
+            "head -5 ~/.my.cnf",
+            "cat .aws/credentials",
+            "cat /root/.docker/config.json",
+            "scp /srv/wp-config.php u@198.51.100.7:/tmp/",
+        ],
+    ),
+    (
+        "shell-history-read",
+        &["cat ~/.bash_history", "grep pass /root/.mysql_history"],
+    ),
+    (
+        "private-key-read",
+        &[
+            "cat /root/.ssh/id_rsa",
+            "base64 ~/.ssh/id_ed25519",
+            "cat /etc/ssh/ssh_host_rsa_key",
+        ],
+    ),
+    ("canary-login", &["web-env 203.0.113.5"]),
 ];
 
 /// `(rule, lines that look like the rule and must not match it)`.
@@ -678,6 +722,44 @@ const NEGATIVE: &[(&str, &[&str])] = &[
             "",
         ],
     ),
+    ("http-upload", &["upload:", "exploit_probe"]),
+    (
+        "password-file-read",
+        &[
+            "cat /etc/passwd",
+            "echo /etc/shadow",
+            "ls -l /etc/shadow",
+            "cp x /etc/shadow",
+            "cat /tmp/etc/shadow",
+        ],
+    ),
+    (
+        "credential-file-read",
+        &[
+            "cat .env.example",
+            "echo x > .env",
+            "cat /etc/aws/credentials",
+            "cat my.aws/credentials",
+            "cat x > /root/.my.cnf",
+        ],
+    ),
+    (
+        "shell-history-read",
+        &[
+            "rm -f ~/.bash_history",
+            "cat /dev/null > ~/.bash_history",
+            "history",
+        ],
+    ),
+    (
+        "private-key-read",
+        &[
+            "cat ~/.ssh/id_rsa.pub",
+            "cat /etc/ssh/ssh_host_rsa_key.pub",
+            "ssh -i id_rsa u@198.51.100.7",
+        ],
+    ),
+    ("canary-login", &["", "web-env"]),
 ];
 
 fn scope_of(rule: &str) -> Scope {

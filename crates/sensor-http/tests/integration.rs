@@ -607,6 +607,36 @@ fn post(path: &str, content_type: &str, body: &str) -> String {
 }
 
 #[tokio::test]
+async fn an_uploaded_file_is_named_and_a_form_without_one_is_not_an_upload() {
+    let form = |disposition: &str| {
+        format!("--b\r\nContent-Disposition: form-data; {disposition}\r\n\r\nx\r\n--b--\r\n")
+    };
+    let kind = "multipart/form-data; boundary=b";
+    for (request, name) in [
+        (
+            post("/up", kind, &form(r#"name="f"; filename="sh.php""#)),
+            Some("sh.php"),
+        ),
+        (
+            "PUT /dav/x.jsp HTTP/1.1\r\nHost: t\r\nContent-Length: 1\r\n\r\nx".to_string(),
+            Some("x.jsp"),
+        ),
+        (post("/up", kind, &form(r#"name="f"; filename="""#)), None),
+        (post("/up", kind, &form(r#"name="filename""#)), None),
+        (post("/up", "text/plain", "filename=x"), None),
+    ] {
+        let (event, _) = request_event(&request).await;
+        assert_eq!(
+            event.metadata.get("http_upload").and_then(|v| v.as_str()),
+            name,
+            "{request}"
+        );
+        // Naming the upload does not make the request an attack.
+        assert!(!event.authenticated, "{request}");
+    }
+}
+
+#[tokio::test]
 async fn form_login_password_never_in_event() {
     let body = "username=admin&password=s3cret_p%40ssw0rd!&remember=1";
     let (event, line) =
@@ -744,8 +774,10 @@ async fn request_without_credentials_serializes_exactly_as_before() {
         body.len()
     ))
     .await;
-    // The emitter stamps the ephemeral listener port on every event; it is not the handler's.
-    event.metadata.as_object_mut().unwrap().remove("local_port");
+    // The emitter stamps both ends' ephemeral ports on every event; they are not the handler's.
+    for port in ["local_port", "remote_port"] {
+        event.metadata.as_object_mut().unwrap().remove(port);
+    }
     assert_eq!(
         event.metadata,
         serde_json::json!({

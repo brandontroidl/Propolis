@@ -116,7 +116,8 @@ pub fn tag_database_command(sensor: &str, command: &str, metadata: &Value) -> Ve
     }
 }
 
-/// Tags for a request the http sensor recorded, from the `http_attack` classes in its metadata.
+/// Tags for a request the http sensor recorded, from the `http_attack` classes and the
+/// `http_upload` file name in its metadata.
 /// The classifier ran in the sensor on the raw request; only its class tags are in the ledger.
 pub fn tag_http(metadata: &Value) -> Vec<Match> {
     let classes: Vec<String> = metadata
@@ -129,10 +130,23 @@ pub fn tag_http(metadata: &Value) -> Vec<Match> {
                 .collect()
         })
         .unwrap_or_default();
-    if classes.is_empty() {
-        return Vec::new();
+    let mut inputs = vec![Input::HttpAttack(&classes)];
+    if let Some(name) = metadata.get("http_upload").and_then(Value::as_str) {
+        inputs.push(Input::HttpUpload(name));
     }
-    evaluate(Scope::Http, &[Input::HttpAttack(&classes)])
+    evaluate(Scope::Http, &inputs)
+}
+
+/// Tags for an event whose password was a planted canary (`sensor_framework::canary`), whatever
+/// its sensor or signal type.
+pub fn tag_canary(metadata: &Value) -> Vec<Match> {
+    let text = |k: &str| metadata.pointer(k).and_then(Value::as_str);
+    match (text("/canary/planted"), text("/canary/read_by")) {
+        (Some(planted), Some(read_by)) => {
+            evaluate(Scope::Canary, &[Input::Canary { planted, read_by }])
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Tags for a `honeypot_file_download` event: the URL it resolved, or the command it could not.

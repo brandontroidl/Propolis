@@ -346,16 +346,34 @@ fn split_part(part: &str) -> Option<(&str, &str, &str)> {
 /// The `name` parameter of a part's Content-Disposition: quoted or a bare token, and only where
 /// a parameter starts, so the tail of `filename="x"` is never read as the name.
 fn part_name(headers: &str) -> Option<String> {
+    part_parameter(headers, "name=")
+}
+
+/// The file name of the first file in a `multipart/form-data` body: a part whose
+/// Content-Disposition names one. A file field left empty sends `filename=""` and is no upload.
+pub fn multipart_file(text: &str, content_type: &str) -> Option<String> {
+    if !content_type.to_ascii_lowercase().contains("multipart/") {
+        return None;
+    }
+    let boundary = multipart_boundary(content_type, text)?;
+    text.split(format!("--{boundary}").as_str())
+        .filter_map(split_part)
+        .filter_map(|(headers, _, _)| part_parameter(headers, "filename="))
+        .find(|name| !name.is_empty())
+}
+
+/// The value of the part-header parameter `key` (lowercase, with its `=`).
+fn part_parameter(headers: &str, key: &str) -> Option<String> {
     let lower = headers.to_ascii_lowercase();
     let mut from = 0;
-    while let Some(at) = lower[from..].find("name=").map(|n| from + n) {
+    while let Some(at) = lower[from..].find(key).map(|n| from + n) {
         let starts_parameter = at == 0
             || matches!(
                 lower.as_bytes()[at - 1],
                 b';' | b' ' | b'\t' | b'\r' | b'\n'
             );
         if starts_parameter {
-            let rest = &headers[at + "name=".len()..];
+            let rest = &headers[at + key.len()..];
             let name = match rest.strip_prefix('"') {
                 Some(quoted) => quoted.split('"').next().unwrap_or(""),
                 None => rest
@@ -682,12 +700,28 @@ fn is_token(word: &str) -> bool {
 }
 
 fn basic_username(encoded: &str) -> Option<String> {
+    basic_pair(encoded).map(|(user, _)| user)
+}
+
+/// The password of a `Basic` Authorization value, for the canary check only: the caller compares
+/// it and drops it.
+pub fn basic_password(value: &str) -> Option<String> {
+    let (scheme, encoded) = value.trim().split_once(char::is_whitespace)?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    basic_pair(encoded.trim()).map(|(_, password)| password)
+}
+
+fn basic_pair(encoded: &str) -> Option<(String, String)> {
     let decoded = STANDARD
         .decode(encoded)
         .or_else(|_| STANDARD_NO_PAD.decode(encoded.trim_end_matches('=')))
         .ok()?;
     let decoded = String::from_utf8_lossy(&decoded).into_owned();
-    decoded.split_once(':').map(|(user, _)| user.to_string())
+    decoded
+        .split_once(':')
+        .map(|(user, password)| (user.to_string(), password.to_string()))
 }
 
 /// The `username="..."` (or bare token) field of a Digest challenge response; the `response`,

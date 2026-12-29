@@ -9,6 +9,7 @@ pub mod arrival;
 pub mod binaries;
 pub mod bounds;
 pub mod budget;
+pub mod canary;
 pub mod capture_budget;
 pub mod command_codec;
 pub mod command_flood;

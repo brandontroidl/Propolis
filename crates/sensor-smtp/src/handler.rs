@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
+use sensor_framework::canary;
 use sensor_framework::listener::normalize_dual_stack;
 use sensor_framework::persona;
 use sensor_framework::sanitize_value;
@@ -154,16 +155,18 @@ pub async fn handle_connection(
             }
         } else if let Some((mechanism, initial)) = parse_auth(&line) {
             match authenticate(&mut reader, &bounds, &mut total_read, mechanism, initial).await {
-                Auth::Username(username) => {
-                    let _ = emitter
-                        .append(&login_event(
-                            source_ip,
-                            wan_ip,
-                            &sanitize_value(&username, MAX_USERNAME_LEN),
-                            session_id,
-                            reader.get_ref().is_tls(),
-                        ))
-                        .await;
+                Auth::Username(username, canary) => {
+                    let mut event = login_event(
+                        source_ip,
+                        wan_ip,
+                        &sanitize_value(&username, MAX_USERNAME_LEN),
+                        session_id,
+                        reader.get_ref().is_tls(),
+                    );
+                    if let Some(hit) = &canary {
+                        canary::record(&mut event.metadata, hit);
+                    }
+                    let _ = emitter.append(&event).await;
                     let _ =
                         write_reply(&mut reader, b"235 2.7.0 Authentication successful\r\n").await;
                 }
@@ -603,8 +606,9 @@ fn parse_auth(line: &str) -> Option<(Mechanism, Option<&str>)> {
 /// How a SASL exchange ended.
 #[derive(Debug, PartialEq, Eq)]
 enum Auth {
-    /// The decoded username; the password was read only to keep the dialogue in step.
-    Username(String),
+    /// The decoded username, and which planted canary the password was if it was one. The
+    /// password itself was read to keep the dialogue in step and is gone.
+    Username(String, Option<canary::Hit>),
     /// The client answered a challenge with `*` (RFC 4954 section 4).
     Aborted,
     /// The connection ended or ran out of budget mid-exchange.
@@ -614,7 +618,8 @@ enum Auth {
 /// Runs the server side of AUTH PLAIN or AUTH LOGIN. The username is taken from where the
 /// mechanism carries it: the PLAIN blob's authcid, or the LOGIN initial response when the
 /// client sent one (smtplib does), otherwise the answer to "Username:". The password is read
-/// and dropped, never decoded into anything that outlives this function.
+/// compared once with the planted canaries and dropped, never decoded into anything that outlives
+/// this function.
 async fn authenticate<S: AsyncRead + AsyncWrite + Unpin>(
     reader: &mut BufReader<S>,
     bounds: &ConnectionBounds,
@@ -634,7 +639,8 @@ async fn authenticate<S: AsyncRead + AsyncWrite + Unpin>(
                     Err(end) => return end,
                 },
             };
-            Auth::Username(decode_auth_plain(blob.trim()).unwrap_or_default())
+            let (username, canary) = decode_auth_plain(blob.trim()).unwrap_or_default();
+            Auth::Username(username, canary)
         }
         Mechanism::Login => {
             let user = match initial {
@@ -646,10 +652,12 @@ async fn authenticate<S: AsyncRead + AsyncWrite + Unpin>(
                 },
             };
             // "Password:"
-            if let Err(end) = challenge(reader, bounds, total, b"334 UGFzc3dvcmQ6\r\n").await {
-                return end;
-            }
-            Auth::Username(base64_decode_lossy(user.trim()))
+            let password = match challenge(reader, bounds, total, b"334 UGFzc3dvcmQ6\r\n").await {
+                Ok(password) => password,
+                Err(end) => return end,
+            };
+            let canary = base64_decode_bytes(password.trim()).and_then(|p| canary::recognise(&p));
+            Auth::Username(base64_decode_lossy(user.trim()), canary)
         }
     }
 }
@@ -672,14 +680,18 @@ async fn challenge<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-/// Decode AUTH PLAIN: base64 of `authzid NUL authcid NUL passwd` (RFC 4616). Returns the authcid.
+/// Decode AUTH PLAIN: base64 of `authzid NUL authcid NUL passwd` (RFC 4616). Returns the authcid
+/// and which planted canary the password was, if it was one.
 /// Anything without both separators is malformed and yields `None`: with one NUL the second
 /// field is the password, so taking "the field after the first NUL" would record it.
-fn decode_auth_plain(encoded: &str) -> Option<String> {
+fn decode_auth_plain(encoded: &str) -> Option<(String, Option<canary::Hit>)> {
     let decoded = base64_decode_bytes(encoded)?;
     let mut parts = decoded.splitn(3, |&b| b == 0);
-    let (_authzid, authcid, _passwd) = (parts.next()?, parts.next()?, parts.next()?);
-    Some(String::from_utf8_lossy(authcid).into_owned())
+    let (_authzid, authcid, passwd) = (parts.next()?, parts.next()?, parts.next()?);
+    Some((
+        String::from_utf8_lossy(authcid).into_owned(),
+        canary::recognise(passwd),
+    ))
 }
 
 fn base64_decode_lossy(encoded: &str) -> String {
@@ -1056,10 +1068,37 @@ mod tests {
     }
 
     #[test]
+    fn decode_auth_plain_recognises_a_planted_password() {
+        let canaries =
+            sensor_framework::canary::Canaries::new("0123456789abcdef0123456789abcdef").unwrap();
+        let planted = canaries.password(
+            sensor_framework::canary::Place::WebEnv,
+            "203.0.113.5".parse().unwrap(),
+        );
+        sensor_framework::canary::install(canaries);
+        let mut encoded = String::new();
+        for chunk in format!("\0deploy\0{planted}").as_bytes().chunks(3) {
+            const B64: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let at = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+            let n = at(0) << 16 | at(1) << 8 | at(2);
+            for i in 0..=chunk.len() {
+                encoded.push(char::from(B64[(n >> (18 - 6 * i) & 63) as usize]));
+            }
+        }
+        let (username, hit) = decode_auth_plain(&encoded).unwrap();
+        assert_eq!(username, "deploy");
+        assert_eq!(hit.unwrap().read_by, "203.0.113.5");
+    }
+
+    #[test]
     fn decode_auth_plain_extracts_username() {
         // base64 of "\0admin\0secret"
         let encoded = "AGFkbWluAHNlY3JldA==";
-        assert_eq!(decode_auth_plain(encoded), Some("admin".to_string()));
+        assert_eq!(
+            decode_auth_plain(encoded),
+            Some(("admin".to_string(), None))
+        );
         // base64 of "admin\0secret": one NUL, so the second field is the password
         assert_eq!(decode_auth_plain("YWRtaW4Ac2VjcmV0"), None);
         assert_eq!(decode_auth_plain(""), None);

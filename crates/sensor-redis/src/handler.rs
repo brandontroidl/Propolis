@@ -507,7 +507,8 @@ impl Session {
     }
 
     /// `AUTH <password>` or the Redis 6+ ACL form `AUTH <username> <password>`. Every offered
-    /// credential is accepted - see the module doc for why - and neither argument is ever placed
+    /// credential is accepted - see the module doc for why. The password is compared once with the
+    /// canaries this deployment planted (`sensor_framework::canary`); neither argument is ever placed
     /// in `metadata` or anywhere else: they live only in this call's local `args` slice, owned by
     /// the read loop's per-command buffer, and are dropped when this function returns. Mirrors
     /// sensor-telnet's `_password` / sensor-ssh's `_password` local-binding convention.
@@ -519,11 +520,14 @@ impl Session {
             );
         }
         self.authenticated = true;
-        let event = self.build_event(
+        let mut event = self.build_event(
             SIGNAL_HONEYPOT_LOGIN_ATTEMPT,
             true,
             serde_json::json!({ "protocol_label": PROTOCOL_LABEL }),
         );
+        if let Some(password) = args.last() {
+            sensor_framework::canary::note(&mut event, password);
+        }
         (resp::simple_string("OK"), vec![event])
     }
 
@@ -998,6 +1002,26 @@ mod tests {
         let obj = metadata_object(&events[0]);
         assert!(!obj.contains_key("password"));
         assert!(!obj.contains_key("credential"));
+    }
+
+    #[test]
+    fn a_planted_password_is_recognised_in_both_auth_forms() {
+        let canaries =
+            sensor_framework::canary::Canaries::new("0123456789abcdef0123456789abcdef").unwrap();
+        let planted = canaries.password(
+            sensor_framework::canary::Place::WebEnv,
+            "203.0.113.5".parse().unwrap(),
+        );
+        sensor_framework::canary::install(canaries);
+        for form in [vec!["AUTH", &planted], vec!["AUTH", "default", &planted]] {
+            let (_, events) = new_session().dispatch(&args(&form));
+            assert_eq!(events[0].metadata["canary"]["read_by"], "203.0.113.5");
+            assert!(
+                !serde_json::to_string(&events[0])
+                    .unwrap()
+                    .contains(&planted)
+            );
+        }
     }
 
     #[test]

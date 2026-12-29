@@ -5642,7 +5642,7 @@ fn env_files_covers_exactly_the_env_files_the_production_units_load() {
         }
     }
     assert_eq!(listed, loaded);
-    assert_eq!(listed.len(), 13);
+    assert_eq!(listed.len(), 14);
 }
 
 #[test]
@@ -5654,7 +5654,7 @@ fn env_files_creates_each_missing_service_file_empty_and_closed() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names.len(), 13, "{names:?}");
+    assert_eq!(names.len(), 14, "{names:?}");
     for name in &names {
         let path = dir.path().join(name);
         assert_eq!(mode_of(&path), 0o600, "{name}");

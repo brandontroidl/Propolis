@@ -753,6 +753,9 @@ impl FakeShell {
         };
         shell.install_processes();
         shell.install_session_env();
+        if shell.context == ShellContext::LoginInteractive {
+            shell.load_history();
+        }
         shell
     }
 

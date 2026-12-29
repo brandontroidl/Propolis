@@ -538,7 +538,8 @@ I/O (`crates/sensor-framework/src/shell/mod.rs`). This is asserted by `never_exe
   and `time true` reports zeros (`crates/sensor-framework/src/shell/timing.rs#bash_report`).
   `history` lists what the interactive login shell was typed as `    1  echo one`, under Ubuntu's
   `HISTCONTROL=ignoreboth`, keeping the last 1000 lines and at most 64 KiB of them; a `bash -c`
-  (SSH exec) shell keeps none and lists nothing
+  (SSH exec) shell keeps none and lists nothing. It starts with the lines of `/root/.bash_history`,
+  which exists only when [canary credentials](../operations/canaries.md) are on
   (`crates/sensor-framework/src/shell/builtins.rs#FakeShell::builtin_history`).
   `$$` and `$!` come from a per-session process id seeded from the session id
   (`crates/sensor-framework/src/persona.rs#session_pid`), and the shell's own `/proc/PID` reads as
@@ -1178,7 +1179,8 @@ credential, then presents the fake shell.
 Impersonates **Ubuntu-packaged nginx 1.18.0** (conventional port 80).
 
 - **Behavior** (`handler.rs`): `SERVER_BANNER = "nginx/1.18.0 (Ubuntu)"`. Serves
-  `/` (nginx default welcome page) and `/robots.txt`; GET/HEAD only, other methods
+  `/` (nginx default welcome page) and `/robots.txt`, plus `/.env` when
+  [canary credentials](../operations/canaries.md) are on; GET/HEAD only, other methods
   give an nginx 405 and unknown paths an nginx 404 (`crates/sensor-http/src/handler.rs#build_response`). Static 200s carry
   Last-Modified/ETag/Accept-Ranges and a regenerated `Date` header. Captures
   method, path, query, user-agent, host, and a body preview into one
@@ -1187,7 +1189,8 @@ Impersonates **Ubuntu-packaged nginx 1.18.0** (conventional port 80).
   (`crates/sensor-http/src/attack.rs#classify`): then it is `authenticated=true` and carries
   `metadata.http_attack`, a list drawn from the classes in
   `crates/sensor-http/src/attack.rs#CLASSES`. The sensor still answers every request as before and
-  blocks nothing; the flag is what lets the source reach the operator-approved feed. The classes
+  blocks nothing; the flag is what lets the source reach the operator-approved feed. A request that
+  sends a file carries its name as `metadata.http_upload`, which does not set the flag. The classes
   and the optional monitor mode behind an existing web server are in
   [../operations/http-monitor-proxy.md](../operations/http-monitor-proxy.md). With
   `PROPOLIS_HTTP_UPSTREAM` set the sensor does not answer at all: it forwards every request to that

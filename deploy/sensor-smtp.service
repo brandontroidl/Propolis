@@ -7,6 +7,8 @@ After=network.target
 Type=simple
 User=propolis-smtp
 Group=propolis-smtp
+# The shared canary key (docs/operations/canaries.md); absent unless canaries are on.
+EnvironmentFile=-/etc/propolis/canary.env
 EnvironmentFile=/etc/propolis/smtp.env
 ExecStart=/usr/local/bin/sensor-smtp
 Restart=always

@@ -347,17 +347,18 @@ pub async fn handle_connection(
                 reply!(b"331 Please specify the password.\r\n");
             }
             "PASS" => {
-                // Password read to advance protocol; immediately dropped.
+                // Password read to advance the protocol, compared once with the canaries this
+                // deployment planted, and dropped.
                 logged_in = true;
-                let _ = emitter
-                    .append(&login_event(
-                        source_ip,
-                        wan_ip,
-                        &username,
-                        session_id,
-                        reader.get_ref().is_tls(),
-                    ))
-                    .await;
+                let mut event = login_event(
+                    source_ip,
+                    wan_ip,
+                    &username,
+                    session_id,
+                    reader.get_ref().is_tls(),
+                );
+                sensor_framework::canary::note(&mut event, arg.as_bytes());
+                let _ = emitter.append(&event).await;
                 reply!(b"230 Login successful.\r\n");
             }
             "SYST" => {

@@ -667,6 +667,8 @@ fn every_direct_filesystem_read_is_accounted_for() {
         ("arch.rs", 1),
         // Fixed system files, each capped at a few KiB.
         ("procs.rs", 2),
+        // The login shell's history file, once per shell and at most 4 KiB.
+        ("builtins.rs", 1),
         // `>>` append and the typed-assembly tracker (eval), `sh FILE` (mod), the loader hash:
         // each charges the bytes at the call.
         ("eval.rs", 2),

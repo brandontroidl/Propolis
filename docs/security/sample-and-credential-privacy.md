@@ -25,9 +25,12 @@ attacker reach the shell and reveal intent, not to gatekeep. It captures the
 `crates/sensor-ssh/src/auth.rs` module doc (lines 1-16) states the invariant: a
 submitted password is "read only far enough to advance the parser past it, then
 dropped; it is never placed in any field of any `SensorEvent`." In
-`handle_userauth` the password appears only as a local `_password` binding that
-"is never read again and is dropped when this call returns" (lines 138-146) - it
-is never stored on the auth state, never logged, and never reaches `metadata`.
+`handle_userauth` the password appears only as a local binding that is dropped when the
+call returns: it is never stored on the auth state, never logged, and never reaches
+`metadata`. It is compared once, in memory, with the [canary
+credentials](../operations/canaries.md) this deployment planted. A match records where the
+canary was planted and who was shown it; anything else records nothing
+(`crates/sensor-framework/src/canary.rs#note`).
 
 Enforcement:
 

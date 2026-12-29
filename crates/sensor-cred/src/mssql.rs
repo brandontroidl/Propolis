@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use sensor_framework::canary;
 use sensor_framework::listener::normalize_dual_stack;
 use sensor_framework::sanitize_value;
 use sensor_framework::{ConnectionBounds, EventEmitter, TlsServer, Uuid, WanResolver};
@@ -172,12 +173,12 @@ async fn finish_login<S: AsyncRead + AsyncWrite + Unpin>(
     let username = parse_login7_username(&login7);
     let username = sanitize_value(&username, 255);
 
-    let _ = emitter
-        .append(&with_tls(
-            login_event(source_ip, wan_ip, &username, session_id),
-            tls,
-        ))
-        .await;
+    let mut event = with_tls(login_event(source_ip, wan_ip, &username, session_id), tls);
+    if let Some(hit) = login7_canary(&login7) {
+        canary::record(&mut event.metadata, &hit);
+    }
+    drop(login7);
+    let _ = emitter.append(&event).await;
 
     let _ = write_flush(stream, &build_loginack()).await;
 }
@@ -303,9 +304,25 @@ const LOGIN7_USERNAME_PAIR: usize = 40;
 /// The shortest Login7 body: the fixed part through the SSPI offset, before any variable data.
 const LOGIN7_FIXED_LEN: usize = 94;
 
-/// Parse the username from a TDS Login7 body: UserName is `cchUserName` UTF-16LE code units at
-/// byte `ibUserName`, counted from the start of the body. The password beside it is never read.
+/// The username from a TDS Login7 body. The password beside it is read only by [`login7_canary`].
 fn parse_login7_username(data: &[u8]) -> String {
+    login7_text(data, LOGIN7_USERNAME_PAIR, |b| b)
+}
+
+/// The offset/length pair right after the username's: Password, each byte sent with its halves
+/// swapped and then XORed with 0xA5 (MS-TDS 2.2.6.4).
+const LOGIN7_PASSWORD_PAIR: usize = 44;
+
+/// Which planted canary the login's password is, if it is one. The decoded password is dropped
+/// here.
+fn login7_canary(data: &[u8]) -> Option<canary::Hit> {
+    let password = login7_text(data, LOGIN7_PASSWORD_PAIR, |b| (b ^ 0xA5).rotate_left(4));
+    canary::recognise(password.as_bytes())
+}
+
+/// A Login7 string: the pair at `at` holds its offset from the start of the body and its length in
+/// UTF-16LE code units. `decode` is applied to each byte first.
+fn login7_text(data: &[u8], at: usize, decode: fn(u8) -> u8) -> String {
     if data.len() < LOGIN7_FIXED_LEN {
         return String::new();
     }
@@ -316,8 +333,7 @@ fn parse_login7_username(data: &[u8]) -> String {
             *bytes.get(1)?,
         ])))
     };
-    let (Some(offset), Some(chars)) = (pair(LOGIN7_USERNAME_PAIR), pair(LOGIN7_USERNAME_PAIR + 2))
-    else {
+    let (Some(offset), Some(chars)) = (pair(at), pair(at + 2)) else {
         return String::new();
     };
     let Some(raw) = offset
@@ -328,7 +344,7 @@ fn parse_login7_username(data: &[u8]) -> String {
     };
     let utf16: Vec<u16> = raw
         .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .map(|c| u16::from_le_bytes([decode(c[0]), decode(c[1])]))
         .collect();
     String::from_utf16_lossy(&utf16)
 }
@@ -446,6 +462,31 @@ mod tests {
             }
         }
         data
+    }
+
+    #[test]
+    fn login7_recognises_a_planted_password() {
+        let canaries =
+            sensor_framework::canary::Canaries::new("0123456789abcdef0123456789abcdef").unwrap();
+        let planted = canaries.password(
+            sensor_framework::canary::Place::WebEnv,
+            "203.0.113.5".parse().unwrap(),
+        );
+        sensor_framework::canary::install(canaries);
+        let mut data = login7("sa", "ODBC");
+        assert!(login7_canary(&data).is_none());
+        // As MS-TDS writes it: swap the halves of each byte, then XOR with 0xA5.
+        data[44..46].copy_from_slice(&200u16.to_le_bytes());
+        data[46..48].copy_from_slice(&u16::try_from(planted.len()).unwrap().to_le_bytes());
+        for (i, byte) in planted
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .enumerate()
+        {
+            data[200 + i] = byte.rotate_left(4) ^ 0xA5;
+        }
+        assert_eq!(login7_canary(&data).unwrap().read_by, "203.0.113.5");
+        assert_eq!(parse_login7_username(&data), "sa");
     }
 
     #[test]

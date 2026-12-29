@@ -70,6 +70,10 @@ pub enum Input<'a> {
     Indicator(&'a Indicator),
     /// The class tags `sensor-http` recorded under `metadata.http_attack` for one request.
     HttpAttack(&'a [String]),
+    /// The file name `sensor-http` recorded under `metadata.http_upload` for one request.
+    HttpUpload(&'a str),
+    /// A login with a password this deployment planted: where it was, and who was shown it.
+    Canary { planted: &'a str, read_by: &'a str },
 }
 
 /// Which kind of evidence a rule reads.
@@ -83,6 +87,7 @@ pub enum Scope {
     Signal,
     Indicator,
     Http,
+    Canary,
 }
 
 pub struct Rule {
@@ -101,7 +106,7 @@ pub struct Rule {
 /// attack.mitre.org). v19 moved Impair Defenses (T1562) to T1685 and T1686.
 pub const MATRIX_VERSION: &str = "v20.1";
 
-pub const RULES: [Rule; 29] = [
+pub const RULES: [Rule; 35] = [
     Rule {
         id: "brute-force-signal",
         technique: "T1110",
@@ -334,6 +339,54 @@ pub const RULES: [Rule; 29] = [
         condition: "a honeypot_command_exec event on the http sensor whose http_attack classes include path_traversal, sql_injection, command_injection or exploit_probe",
         eval: http_exploit_attempt,
     },
+    Rule {
+        id: "http-upload",
+        technique: "T1105",
+        technique_name: "Ingress Tool Transfer",
+        scope: Scope::Http,
+        condition: "a honeypot_command_exec event on the http sensor that sent a file: a multipart form part with a file name, or a PUT with a body",
+        eval: http_upload,
+    },
+    Rule {
+        id: "password-file-read",
+        technique: "T1003.008",
+        technique_name: "OS Credential Dumping: /etc/passwd and /etc/shadow",
+        scope: Scope::Command,
+        condition: "a read or copy of /etc/shadow, /etc/gshadow or their backups (/etc/shadow-, /etc/gshadow-)",
+        eval: password_file_read,
+    },
+    Rule {
+        id: "credential-file-read",
+        technique: "T1552.001",
+        technique_name: "Unsecured Credentials: Credentials In Files",
+        scope: Scope::Command,
+        condition: "a read or copy of a file named .env, .my.cnf, .pgpass, .netrc, .git-credentials, .htpasswd or wp-config.php, or of .aws/credentials, .docker/config.json or .kube/config",
+        eval: credential_file_read,
+    },
+    Rule {
+        id: "shell-history-read",
+        technique: "T1552.003",
+        technique_name: "Unsecured Credentials: Shell History",
+        scope: Scope::Command,
+        condition: "a read or copy of a file named .bash_history, .zsh_history, .ash_history, .sh_history, .mysql_history or .psql_history",
+        eval: shell_history_read,
+    },
+    Rule {
+        id: "private-key-read",
+        technique: "T1552.004",
+        technique_name: "Unsecured Credentials: Private Keys",
+        scope: Scope::Command,
+        condition: "a read or copy of a file named id_rsa, id_dsa, id_ecdsa or id_ed25519, or of an /etc/ssh/ssh_host_*_key",
+        eval: private_key_read,
+    },
+    Rule {
+        id: "canary-login",
+        technique: "T1078",
+        technique_name: "Valid Accounts",
+        scope: Scope::Canary,
+        condition: "an event whose metadata.canary says the password was one this deployment planted",
+        eval: canary_login,
+    },
 ];
 
 /// Sensors whose commands are Unix shell lines. The ADB sensor's shell is Android's, which the
@@ -423,6 +476,94 @@ fn http_exploit_attempt(i: &Input) -> Option<String> {
         .iter()
         .find(|c| classes.iter().any(|k| k == *c))
         .map(|c| (*c).to_string())
+}
+
+fn http_upload(i: &Input) -> Option<String> {
+    match i {
+        Input::HttpUpload(name) => Some((*name).to_string()),
+        _ => None,
+    }
+}
+
+fn canary_login(i: &Input) -> Option<String> {
+    match i {
+        Input::Canary { planted, read_by } => Some(format!("{planted} read by {read_by}")),
+        _ => None,
+    }
+}
+
+/// Commands that show or copy out the file they are given, beside [`READERS`].
+const COPIERS: [&str; 13] = [
+    "cp", "scp", "rsync", "mv", "tar", "zip", "base64", "xxd", "strings", "tac", "nl", "vi", "vim",
+];
+
+/// The first file `s` reads or copies that `wanted` accepts. The last operand of a copy is where
+/// it goes, not what it reads.
+fn read_of(i: &Input, wanted: fn(&str) -> bool) -> Option<String> {
+    let s = command(i)?;
+    let mut paths = Vec::new();
+    if READERS.contains(&s.name()) || COPIERS.contains(&s.name()) {
+        paths = s.operands();
+        if matches!(s.name(), "cp" | "scp" | "rsync" | "mv") {
+            paths.pop();
+        }
+    }
+    paths
+        .into_iter()
+        .chain(s.input.iter().map(String::as_str))
+        .find(|p| wanted(p))
+        .map(str::to_string)
+}
+
+fn password_file_read(i: &Input) -> Option<String> {
+    read_of(i, |p| {
+        matches!(
+            p,
+            "/etc/shadow" | "/etc/shadow-" | "/etc/gshadow" | "/etc/gshadow-"
+        )
+    })
+}
+
+fn credential_file_read(i: &Input) -> Option<String> {
+    read_of(i, |p| {
+        matches!(
+            base(p),
+            ".env"
+                | ".my.cnf"
+                | ".pgpass"
+                | ".netrc"
+                | ".git-credentials"
+                | ".htpasswd"
+                | "wp-config.php"
+        ) || [".aws/credentials", ".docker/config.json", ".kube/config"]
+            .iter()
+            .any(|f| {
+                p.strip_suffix(f)
+                    .is_some_and(|dir| dir.is_empty() || dir.ends_with('/'))
+            })
+    })
+}
+
+fn shell_history_read(i: &Input) -> Option<String> {
+    read_of(i, |p| {
+        matches!(
+            base(p),
+            ".bash_history"
+                | ".zsh_history"
+                | ".ash_history"
+                | ".sh_history"
+                | ".mysql_history"
+                | ".psql_history"
+        )
+    })
+}
+
+fn private_key_read(i: &Input) -> Option<String> {
+    read_of(i, |p| {
+        matches!(base(p), "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519")
+            || p.strip_prefix("/etc/ssh/ssh_host_")
+                .is_some_and(|rest| rest.ends_with("_key"))
+    })
 }
 
 fn upload_sample(i: &Input) -> Option<String> {

@@ -1641,3 +1641,22 @@ fn walk_rs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     walk(dir, &mut files);
     files
 }
+
+/// Installing the key here is safe for the rest of this file: only a planted password changes an
+/// FTP event.
+#[tokio::test]
+async fn a_planted_password_is_recognised_and_not_kept() {
+    use sensor_framework::canary::{self, Canaries, Place};
+    let canaries = Canaries::new("0123456789abcdef0123456789abcdef").unwrap();
+    let planted = canaries.password(Place::ShellHistory, "203.0.113.5".parse().unwrap());
+    canary::install(canaries);
+    let srv = TestServer::start().await;
+    let mut client = FtpClient::connect(srv.addr).await;
+    client.login("deploy", &planted).await;
+    let text = std::fs::read_to_string(&srv.log_path).unwrap();
+    assert!(
+        text.contains(r#""canary":{"planted":"shell-history","read_by":"203.0.113.5"}"#),
+        "{text}"
+    );
+    assert!(!text.contains(&planted));
+}

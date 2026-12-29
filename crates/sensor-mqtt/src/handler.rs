@@ -484,12 +484,14 @@ pub struct Connect {
     pub username: Option<String>,
     pub will_topic: Option<String>,
     pub will_payload_len: Option<usize>,
+    /// Which planted canary the password was, if it was one.
+    pub canary: Option<sensor_framework::canary::Hit>,
     /// The CONNECT properties block (default for levels 3 and 4).
     pub properties: Properties,
 }
 
 /// Parse a CONNECT body. `None` means malformed (the caller closes). The password is read only to
-/// reach the end of the payload and is never kept.
+/// reach the end of the payload and to compare it with the planted canaries, and is never kept.
 pub fn parse_connect(body: &[u8]) -> Option<Connect> {
     let mut c = Cursor::new(body);
     let name = c.field()?;
@@ -537,10 +539,12 @@ pub fn parse_connect(body: &[u8]) -> Option<Connect> {
     } else {
         None
     };
-    if has_password {
+    let canary = if has_password {
         // Read to advance the parser, then dropped: a password never reaches an event.
-        c.field()?;
-    }
+        sensor_framework::canary::recognise(c.field()?)
+    } else {
+        None
+    };
     Some(Connect {
         level,
         keepalive,
@@ -549,6 +553,7 @@ pub fn parse_connect(body: &[u8]) -> Option<Connect> {
         username,
         will_topic,
         will_payload_len,
+        canary,
         properties,
     })
 }
@@ -971,6 +976,9 @@ impl Session {
         }
         if let Some(len) = connect.will_payload_len {
             metadata["will_payload_len"] = serde_json::Value::from(len);
+        }
+        if let Some(hit) = &connect.canary {
+            sensor_framework::canary::record(&mut metadata, hit);
         }
         if connect.level == 5 {
             add_connect_properties(&mut metadata, &connect.properties);
@@ -1562,6 +1570,24 @@ mod tests {
                     len: enc.len()
                 }
             );
+        }
+    }
+
+    #[test]
+    fn connect_recognises_a_planted_password() {
+        let canaries =
+            sensor_framework::canary::Canaries::new("0123456789abcdef0123456789abcdef").unwrap();
+        let planted = canaries.password(
+            sensor_framework::canary::Place::WebEnv,
+            "203.0.113.5".parse().unwrap(),
+        );
+        sensor_framework::canary::install(canaries);
+        for (password, read_by) in [(planted.as_str(), Some("203.0.113.5")), ("hunter2", None)] {
+            let mut rest = lenp(b"client-1");
+            rest.extend(lenp(b"deploy"));
+            rest.extend(lenp(password.as_bytes()));
+            let hit = parse_connect(&connect_body(4, 0xC2, &rest)).unwrap().canary;
+            assert_eq!(hit.as_ref().map(|h| h.read_by.as_str()), read_by);
         }
     }
 

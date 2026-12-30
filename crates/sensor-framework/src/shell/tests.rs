@@ -459,7 +459,7 @@ mod shell_detection_tests {
         // Probes on one line: the listing then the applet reply, in order.
         assert_eq!(
             run(&mut sh, "ls /home; /bin/busybox BOTNET"),
-            "ubuntu\nBOTNET: applet not found\n"
+            "deploy  ubuntu\nBOTNET: applet not found\n"
         );
         let out = run(&mut sh, "cat /proc/mounts; /bin/busybox URUMV");
         assert!(out.contains("/dev/root / ext4 "), "{out}");

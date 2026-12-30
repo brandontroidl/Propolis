@@ -77,6 +77,7 @@ impl Registry {
         super::exec::register(&mut registry);
         super::timing::register(&mut registry);
         super::read::register(&mut registry);
+        super::dbclient::register(&mut registry);
         super::dd::register(&mut registry);
         super::readlink::register(&mut registry);
         super::test_builtin::register(&mut registry);

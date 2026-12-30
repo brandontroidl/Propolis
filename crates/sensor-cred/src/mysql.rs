@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+use sensor_framework::decoy_sql::{Answer, Session, VERSION};
 use sensor_framework::listener::normalize_dual_stack;
 use sensor_framework::sanitize_value;
 use sensor_framework::{
@@ -13,7 +14,6 @@ use sensor_wire::{
     SIGNAL_HONEYPOT_LOGIN_ATTEMPT, SensorEvent, WIRE_VERSION,
 };
 
-use crate::mysql_query::{Answer, Session, VERSION};
 use crate::{with_tls, write_flush};
 
 const PROTOCOL_LABEL: &str = "mysql";

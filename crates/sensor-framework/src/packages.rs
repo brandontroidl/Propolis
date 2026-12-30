@@ -303,6 +303,7 @@ libmagic1|1:5.41-3ubuntu0.1|amd64|jammy-updates,jammy-security,now|a|optional|li
 libmbim-glib4|1.28.0-1~ubuntu20.04.2|amd64|jammy-updates,now|a|optional|libs|684|same|libmbim|Support library to use the MBIM protocol
 libmbim-proxy|1.28.0-1~ubuntu20.04.2|amd64|jammy-updates,now|a|optional|net|33|foreign|libmbim|Proxy to communicate with MBIM ports
 libmd0|1.0.4-1build1|amd64|jammy,now|a|optional|libs|71|same|libmd|message digest functions from BSD systems - shared library
+libmecab2|0.996-14build9|amd64|jammy,now|a|optional|libs|803|same|mecab|Libraries of Mecab
 libmm-glib0|1.20.0-1~ubuntu22.04.4|amd64|jammy-updates,now|a|optional|libs|1259|same|modemmanager|D-Bus service for managing modems - shared libraries
 libmnl0|1.0.4-3build2|amd64|jammy,now|a|optional|libs|47|same|libmnl|minimalistic Netlink communication library
 libmount1|2.37.2-4ubuntu3.6|amd64|jammy-updates,jammy-security,now|m|required|libs|383|same|util-linux|device mounting library
@@ -314,6 +315,12 @@ libnetplan0|0.107.1-3ubuntu0.22.04.5|amd64|jammy-updates,now|a|optional|libs|343
 libnettle8|3.7.3-1build2|amd64|jammy,now|m|important|libs|356|same|nettle|low level cryptographic library (symmetric and one-way cryptos)
 libnewt0.52|0.52.21-5ubuntu2|amd64|jammy,now|a|optional|libs|200|same|newt|Not Erik's Windowing Toolkit - text mode windowing with slang
 libnghttp2-14|1.43.0-1ubuntu0.4|amd64|jammy-updates,jammy-security,now|a|optional|libs|204|same|nghttp2|library implementing HTTP/2 protocol (shared library)
+libnginx-mod-http-geoip2|1.18.0-6ubuntu14.6|amd64|jammy-updates,jammy-security,now|a|optional|httpd|56|no|nginx|GeoIP2 HTTP module for Nginx
+libnginx-mod-http-image-filter|1.18.0-6ubuntu14.6|amd64|jammy-updates,jammy-security,now|a|optional|httpd|60|no|nginx|HTTP image filter module for Nginx
+libnginx-mod-http-xslt-filter|1.18.0-6ubuntu14.6|amd64|jammy-updates,jammy-security,now|a|optional|httpd|56|no|nginx|XSLT Transformation module for Nginx
+libnginx-mod-mail|1.18.0-6ubuntu14.6|amd64|jammy-updates,jammy-security,now|a|optional|httpd|126|no|nginx|Mail module for Nginx
+libnginx-mod-stream|1.18.0-6ubuntu14.6|amd64|jammy-updates,jammy-security,now|a|optional|httpd|200|no|nginx|Stream module for Nginx
+libnginx-mod-stream-geoip2|1.18.0-6ubuntu14.6|amd64|jammy-updates,jammy-security,now|a|optional|httpd|52|no|nginx|GeoIP2 Stream module for Nginx
 libnl-3-200|3.5.0-0.1|amd64|jammy,now|a|optional|libs|180|same|libnl3|library for dealing with netlink sockets
 libnl-genl-3-200|3.5.0-0.1|amd64|jammy,now|a|optional|libs|61|same|libnl3|library for dealing with netlink sockets - generic netlink
 libnpth0|1.6-3build2|amd64|jammy,now|a|optional|libs|40|same|npth|replacement for GNU Pth using system threads
@@ -401,6 +408,10 @@ modemmanager|1.20.0-1~ubuntu22.04.4|amd64|jammy-updates,now|m|optional|net|4708|
 motd-news-config|12ubuntu4.6|all|now|a|optional|admin|48|no|base-files|Configuration for motd-news shipped in base-files|jammy-updates 12ubuntu4.7
 mount|2.37.2-4ubuntu3.6|amd64|jammy-updates,jammy-security,now|m|required|admin|390|foreign|util-linux|tools for mounting and manipulating filesystems
 multipath-tools|0.8.8-1ubuntu1.22.04.4|amd64|jammy-updates,now|m|optional|admin|1223|no|multipath-tools|maintain multipath block device access
+mysql-client|5.7.42-1ubuntu18.04|amd64|now|a|optional|database|108|no|mysql-community|MySQL Client meta package depending on latest version
+mysql-common|5.7.42-1ubuntu18.04|amd64|now|a|optional|database|112|no|mysql-community|MySQL Common
+mysql-community-client|5.7.42-1ubuntu18.04|amd64|now|a|optional|database|87456|no|mysql-community|MySQL Client
+mysql-community-server|5.7.42-1ubuntu18.04|amd64|now|m|optional|database|174256|no|mysql-community|MySQL Server
 nano|6.2-1ubuntu0.2|amd64|jammy-updates,jammy-security,now|m|important|editors|860|no|nano|small, friendly text editor inspired by Pico
 ncurses-base|6.3-2ubuntu0.3|all|jammy-updates,jammy-security,now|m|required|utils|394|foreign|ncurses|basic terminal type definitions
 ncurses-bin|6.3-2ubuntu0.3|amd64|jammy-updates,jammy-security,now|m|required|utils|647|foreign|ncurses|terminal-related programs and man pages
@@ -409,6 +420,9 @@ netcat-openbsd|1.218-4ubuntu1|amd64|jammy,now|a|important|net|106|no|netcat-open
 netplan-generator|0.107.1-3ubuntu0.22.04.5|amd64|jammy-updates,now|a|optional|net|270|foreign|netplan.io|YAML network configuration abstraction systemd-generator
 netplan.io|0.107.1-3ubuntu0.22.04.5|amd64|jammy-updates,now|a|optional|net|266|foreign|netplan.io|YAML network configuration abstraction for various backends
 networkd-dispatcher|2.1-2ubuntu0.22.04.2|all|jammy-updates,jammy-security,now|m|optional|utils|69|no|networkd-dispatcher|Dispatcher service for systemd-networkd connection status changes
+nginx|1.18.0-6ubuntu14.6|amd64|jammy-updates,jammy-security,now|m|optional|httpd|49|no|nginx|small, powerful, scalable web/proxy server
+nginx-common|1.18.0-6ubuntu14.6|all|jammy-updates,jammy-security,now|a|optional|httpd|290|foreign|nginx|small, powerful, scalable web/proxy server - common files
+nginx-core|1.18.0-6ubuntu14.6|amd64|jammy-updates,jammy-security,now|a|optional|httpd|1295|no|nginx|nginx web/proxy server (standard version)
 openssh-client|1:8.9p1-3ubuntu0.7|amd64|now|m|standard|net|3102|foreign|openssh|secure shell (SSH) client, for secure access to remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
 openssh-server|1:8.9p1-3ubuntu0.7|amd64|now|m|optional|net|1505|foreign|openssh|secure shell (SSH) server, for secure access from remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
 openssh-sftp-server|1:8.9p1-3ubuntu0.7|amd64|now|a|optional|net|101|foreign|openssh|secure shell (SSH) sftp server module, for SFTP access from remote machines|jammy-updates,jammy-security 1:8.9p1-3ubuntu0.17
@@ -423,6 +437,13 @@ pciutils|1:3.7.0-6|amd64|jammy,now|m|standard|admin|172|foreign|pciutils|PCI uti
 perl|5.34.0-3ubuntu1.9|amd64|jammy-updates,jammy-security,now|a|standard|perl|719|allowed|perl|Larry Wall's Practical Extraction and Report Language
 perl-base|5.34.0-3ubuntu1.9|amd64|jammy-updates,jammy-security,now|m|required|perl|7740|no|perl|minimal Perl system
 perl-modules-5.34|5.34.0-3ubuntu1.9|all|jammy-updates,jammy-security,now|a|standard|libs|17674|foreign|perl|Core Perl modules
+php-common|2:92ubuntu1|all|jammy,now|a|optional|php|56|foreign|php-defaults|Common files for PHP packages
+php8.1-cli|8.1.2-1ubuntu2.22|amd64|jammy-updates,jammy-security,now|a|optional|php|5404|no|php8.1|command-line interpreter for the PHP scripting language
+php8.1-common|8.1.2-1ubuntu2.22|amd64|jammy-updates,jammy-security,now|a|optional|php|7452|same|php8.1|documentation, examples and common module for PHP
+php8.1-fpm|8.1.2-1ubuntu2.22|amd64|jammy-updates,jammy-security,now|m|optional|php|5424|no|php8.1|server-side, HTML-embedded scripting language (FPM-CGI binary)
+php8.1-mysql|8.1.2-1ubuntu2.22|amd64|jammy-updates,jammy-security,now|m|optional|php|459|no|php8.1|MySQL module for PHP
+php8.1-opcache|8.1.2-1ubuntu2.22|amd64|jammy-updates,jammy-security,now|a|optional|php|1096|no|php8.1|Zend OpCache module for PHP
+php8.1-readline|8.1.2-1ubuntu2.22|amd64|jammy-updates,jammy-security,now|a|optional|php|63|no|php8.1|readline module for PHP
 pinentry-curses|1.1.1-1build2|amd64|jammy,now|a|optional|utils|92|foreign|pinentry|curses-based PIN or pass-phrase entry dialog for GnuPG
 pkexec|0.105-33ubuntu0.2|amd64|jammy-updates,jammy-security,now|a|optional|admin|65|foreign|policykit-1|run commands as another user with polkit authorization
 policykit-1|0.105-33ubuntu0.2|amd64|jammy-updates,jammy-security,now|m|optional|oldlibs|29|foreign|policykit-1|transitional package for polkitd and pkexec
@@ -478,6 +499,8 @@ python3-zipp|1.0.0-3ubuntu0.1|all|jammy-updates,jammy-security,now|a|optional|py
 python3.10|3.10.12-1~22.04.18|amd64|jammy-updates,jammy-security,now|a|optional|python|636|allowed|python3.10|Interactive high-level object-oriented language (version 3.10)
 python3.10-minimal|3.10.12-1~22.04.18|amd64|jammy-updates,jammy-security,now|a|optional|python|5937|allowed|python3.10|Minimal subset of the Python language (version 3.10)
 readline-common|8.1.2-1|all|jammy,now|a|optional|utils|80|foreign|readline|GNU readline and history libraries, common files
+redis-server|6:7.2.4-1rl1~jammy1|amd64|now|m|optional|database|207|no|redis|Persistent key-value database with network interface
+redis-tools|6:7.2.4-1rl1~jammy1|amd64|now|a|optional|database|7164|no|redis|Persistent key-value database with network interface (client)
 rsyslog|8.2112.0-2ubuntu2.5|amd64|jammy-updates,jammy-security,now|m|important|admin|1750|no|rsyslog|reliable system and kernel logging daemon
 screen|4.9.0-1ubuntu0.1|amd64|jammy-updates,jammy-security,now|a|standard|misc|1001|no|screen|terminal multiplexer with VT100/ANSI terminal emulation
 sed|4.8-1ubuntu2.1|amd64|jammy-updates,jammy-security,now|m|required|utils|328|foreign|sed|GNU stream editor for filtering/transforming text

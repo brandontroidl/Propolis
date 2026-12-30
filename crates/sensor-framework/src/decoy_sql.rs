@@ -1,5 +1,5 @@
-//! What the MySQL sensor answers after a login: a small reader of the SQL that clients, dump tools
-//! and ransom bots send, over the made-up portal database (`sensor_framework::decoy`).
+//! What the MySQL sensor answers after a login, and the `mysql` client in the fake shell prints: a small reader of the SQL that clients, dump tools
+//! and ransom bots send, over the made-up portal database ([`crate::decoy`]).
 //!
 //! Nothing is executed and nothing is stored. A `DROP` or `CREATE` is remembered for the rest of
 //! the connection, by name, because the scripts that hold databases to ransom look at the result
@@ -8,9 +8,9 @@
 
 use std::net::IpAddr;
 
-use sensor_framework::canary::Place;
-use sensor_framework::decoy::{self, DATABASE, Table};
-use sensor_framework::persona;
+use crate::canary::Place;
+use crate::decoy::{self, DATABASE, Table};
+use crate::persona;
 
 pub const VERSION: &str = "5.7.42";
 
@@ -254,6 +254,7 @@ fn variables() -> Vec<(&'static str, String)> {
 }
 
 /// One connection's view of the server.
+#[derive(Debug, Clone)]
 pub struct Session {
     reader: IpAddr,
     user: String,

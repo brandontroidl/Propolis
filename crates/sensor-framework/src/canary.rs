@@ -221,6 +221,19 @@ impl Canaries {
         )
     }
 
+    /// The portal checkout's `.git/config`, whose remote carries a password.
+    pub fn web_git(&self, reader: IpAddr) -> String {
+        format!(
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\
+             \tlogallrefupdates = true\n[remote \"origin\"]\n\
+             \turl = http://deploy:{}@{}/git/portal.git\n\
+             \tfetch = +refs/heads/*:refs/remotes/origin/*\n\
+             [branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
+            self.password(Place::WebGit, reader),
+            persona::hostname()
+        )
+    }
+
     /// The files planted in the fake shell for `reader`: path, content and mode.
     pub fn shell_files(&self, reader: IpAddr) -> HashMap<&'static str, String> {
         let history = self.password(Place::ShellHistory, reader);
@@ -238,9 +251,16 @@ impl Canaries {
                 "/root/.my.cnf",
                 format!("[client]\nuser=deploy\npassword={mysql}\nhost=127.0.0.1\n"),
             ),
+            // The site the HTTP sensor serves, as the same reader sees it over HTTP.
+            ("/var/www/portal/.env", self.web_env(reader)),
+            ("/var/www/portal/.git/HEAD", GIT_HEAD.to_string()),
+            ("/var/www/portal/.git/config", self.web_git(reader)),
         ])
     }
 }
+
+/// The branch the portal checkout is on.
+pub const GIT_HEAD: &str = "ref: refs/heads/main\n";
 
 fn base64(bytes: &[u8]) -> String {
     const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -394,6 +414,9 @@ mod tests {
         }
         assert!(!env.contains("AWS"));
         for (path, text) in c.shell_files(reader) {
+            if text == GIT_HEAD {
+                continue;
+            }
             assert_eq!(c.find(&text).unwrap().read_by, "203.0.113.5", "{path}");
         }
         assert_eq!(base64(b"any carnal pleas"), "YW55IGNhcm5hbCBwbGVhcw==");

@@ -182,11 +182,24 @@ const SERVICES: &[Stock] = &[
         "multipathd",
         &["man:multipathd(8)"],
     ),
+    running("mysql.service", "MySQL Community Server", "mysqld", &[]),
     running(
         "networkd-dispatcher.service",
         "Dispatcher daemon for systemd-networkd",
         "networkd-dispat",
         &[],
+    ),
+    running(
+        "nginx.service",
+        "A high performance web server and a reverse proxy server",
+        "nginx",
+        &["man:nginx(8)"],
+    ),
+    running(
+        "php8.1-fpm.service",
+        "The PHP 8.1 FastCGI Process Manager",
+        "php-fpm8.1",
+        &["man:php-fpm8.1(8)"],
     ),
     Stock {
         fixed_state: STATIC,
@@ -197,6 +210,12 @@ const SERVICES: &[Stock] = &[
             &["man:polkit(8)"],
         )
     },
+    running(
+        "redis-server.service",
+        "Advanced key-value store",
+        "redis-server",
+        &["http://redis.io/documentation", "man:redis-server(1)"],
+    ),
     running(
         "rsyslog.service",
         "System Logging Service",
@@ -1071,13 +1090,17 @@ impl FakeShell {
                             | "systemd-timesyn"
                     ) {
                         4
+                    } else if p.comm == "mysqld" {
+                        27
+                    } else if p.comm == "redis-server" {
+                        5
                     } else {
                         1
                     };
                     let tasks = if stock.name == "user@0.service" {
                         2
                     } else {
-                        threads
+                        threads.saturating_add(u32::try_from(p.workers.len()).unwrap_or(0))
                     };
                     let cpu_ms = p
                         .cpu_secs
@@ -1102,12 +1125,21 @@ impl FakeShell {
                             p.pid.saturating_add(1)
                         ));
                     } else {
-                        out.push_str(&format!(
-                            "     CGroup: /system.slice/{}\n             \u{2514}\u{2500}{} {}\n",
-                            stock.name,
-                            p.pid,
-                            line.join(" ")
-                        ));
+                        out.push_str(&format!("     CGroup: /system.slice/{}\n", stock.name));
+                        let mut tree = vec![(p.pid, line.join(" "))];
+                        tree.extend(
+                            p.workers
+                                .iter()
+                                .map(|(pid, title)| (*pid, quote_arg(title))),
+                        );
+                        for (i, (pid, line)) in tree.iter().enumerate() {
+                            let branch = if i.saturating_add(1) == tree.len() {
+                                '\u{2514}'
+                            } else {
+                                '\u{251c}'
+                            };
+                            out.push_str(&format!("             {branch}\u{2500}{pid} {line}\n"));
+                        }
                     }
                     let stamp = p.started.format("%b %d %H:%M:%S");
                     let host = &self.hostname;

@@ -66,7 +66,21 @@ async fn a_planted_password_is_recognised_and_the_shell_plants_the_next_one() {
         (Place::MysqlConfig, "127.0.0.1")
     );
 
+    // The same file's password, given to the client that asks for it: recognised, never shown.
+    let from_file = canaries.password(Place::MysqlConfig, "127.0.0.1".parse().unwrap());
+    conn.write_all(b"mysql -u deploy -p\r\n").await.unwrap();
+    read_until(&mut conn, "Enter password: ").await;
+    conn.write_all(format!("{from_file}\r\n").as_bytes())
+        .await
+        .unwrap();
+    let greeted = read_until(&mut conn, "mysql> ").await;
+    assert!(!greeted.contains(&from_file), "{greeted}");
+
     let text = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        text.contains(r#""canary":{"planted":"mysql-config","read_by":"127.0.0.1"}"#),
+        "{text}"
+    );
     assert!(
         text.contains(r#""canary":{"planted":"web-env","read_by":"203.0.113.5"}"#),
         "{text}"

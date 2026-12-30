@@ -26,13 +26,13 @@ reported in the sensor's log and leaves the canaries off
 
 | Where | What the intruder finds | Recorded as |
 |---|---|---|
-| `/.env` on the HTTP sensor | the settings of a small PHP site, with one password for its database, Redis and mail | `web-env` |
+| `/.env` on the HTTP sensor, and `/var/www/portal/.env` in the shell | the settings of a small PHP site, with one password for its database, Redis and mail | `web-env` |
 | `/root/.bash_history` in the SSH and telnet shell | a password on two old command lines; `history` shows the same lines | `shell-history` |
 | `/root/.my.cnf` in the same shell | a MySQL client login | `mysql-config` |
-| `/.git/config` on the HTTP sensor | a clone address with a login | `web-git` |
+| `/.git/config` on the HTTP sensor, and `/var/www/portal/.git/config` in the shell | a clone address with a login | `web-git` |
 | the portal's settings page and database export (HTTP, after signing in) | the mail password | `portal-admin` |
-| the `settings` table in MySQL | the mail password | `database` |
-| `portal_cache:settings` in Redis | the mail password | `redis-cache` |
+| the `settings` table in MySQL, and in the shell's `mysql` and `mysqldump` | the mail password | `database` |
+| `portal_cache:settings` in Redis, and in the shell's `redis-cli` | the mail password | `redis-cache` |
 
 Every account is `deploy`, and every host named is this one, so trying the password brings the intruder
 back to a sensor. It opens nothing: the sensors accept any password. There are no cloud keys among them, because their use

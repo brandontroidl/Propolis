@@ -888,7 +888,10 @@ fn du_of_a_modeled_directory_is_a_bounded_number() {
     // shadow), the links at none, the alternatives directory at a block, `default` and `netplan`
     // at a block each plus their one file's, `systemd` with `system`, `user` and the four
     // `.wants` directories of links at a block each, under the directory's own block.
-    assert_eq!(kib, 7 * 4 + 4 + 2 * 8 + 7 * 4 + 4);
+    // Then the portal's: nginx's six directories and four files, PHP's four and two, MySQL's three
+    // and three, Redis's one and one.
+    let portal = (6 + 4 + 4 + 2 + 3 + 3 + 1 + 1) * 4;
+    assert_eq!(kib, 7 * 4 + 4 + 2 * 8 + 7 * 4 + 4 + portal);
     assert_eq!(out(&mut sh, "du -s /etc"), text, "repeatable");
     // The sum is of what `ls` shows: the directory's block plus each listed name measured alone.
     let listed = out(&mut sh, "ls /etc");

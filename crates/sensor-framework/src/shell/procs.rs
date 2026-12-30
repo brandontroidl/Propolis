@@ -59,6 +59,7 @@ use super::hostinfo::{expand, load_average, uptime_secs, uptime_short};
 use super::registry::{Registry, resolve_proc_self};
 use super::texttools::stopped;
 use super::{CommandResult, FakeShell, HandlerId, ShellContext, ShellFlavor, len_u64};
+use crate::etc;
 use crate::fakefs::{Blob, Device, ELF_HEADER_LEN, ElfImage, Node};
 
 pub(super) fn register(r: &mut Registry) {
@@ -369,6 +370,16 @@ impl FakeShell {
             .map(|p| p.pid)
     }
 
+    /// The processes `parent` started under its own name, as `(pid, command line)`.
+    pub(super) fn workers_of(&self, parent: u32, comm: &str) -> Vec<(u32, String)> {
+        self.process_table()
+            .procs
+            .iter()
+            .filter(|p| p.ppid == parent && p.comm == comm)
+            .map(|p| (p.pid, p.argv.join(" ")))
+            .collect()
+    }
+
     /// What `systemctl status` reads of a service's main process: the first child of init (or,
     /// for `user@0.service`, the session's user manager) under the kernel name `comm` and, when
     /// given, on the terminal `tty` (the two gettys share a name).
@@ -385,6 +396,7 @@ impl FakeShell {
                 comm: p.comm.clone(),
                 rss_kib: p.rss_kib,
                 cpu_secs: p.cpu_secs,
+                workers: self.workers_of(p.pid, comm),
             })
     }
 
@@ -407,6 +419,8 @@ pub(super) struct ServiceProc {
     pub(super) comm: String,
     pub(super) rss_kib: u64,
     pub(super) cpu_secs: u64,
+    /// Its child processes in the service (`nginx: worker process`).
+    pub(super) workers: Vec<(u32, String)>,
 }
 
 fn root_proc(
@@ -782,6 +796,93 @@ const UBUNTU_DAEMONS: &[Daemon] = &[
         (317_012, 11_904, 0),
         "sl",
     ),
+    daemon(
+        701,
+        ROOT,
+        "php-fpm8.1",
+        &["php-fpm: master process (/etc/php/8.1/fpm/php-fpm.conf)"],
+        "/usr/sbin/php-fpm8.1",
+        1_702,
+        (202_968, 20_864, 1),
+        "s",
+    ),
+    daemon(
+        705,
+        ("redis", etc::REDIS.0),
+        "redis-server",
+        &["/usr/bin/redis-server 0.0.0.0:6379"],
+        "/usr/bin/redis-server",
+        1_708,
+        (66_996, 13_392, 9),
+        "sl",
+    ),
+    daemon(
+        709,
+        ROOT,
+        "nginx",
+        &["nginx: master process /usr/sbin/nginx -g daemon on; master_process on;"],
+        "/usr/sbin/nginx",
+        1_731,
+        (55_208, 1_684, 0),
+        "s",
+    ),
+    daemon(
+        712,
+        ("mysql", etc::MYSQL.0),
+        "mysqld",
+        &[
+            "/usr/sbin/mysqld",
+            "--daemonize",
+            "--pid-file=/var/run/mysqld/mysqld.pid",
+        ],
+        "/usr/sbin/mysqld",
+        1_744,
+        (1_159_432, 187_204, 22),
+        "sl",
+    ),
+];
+
+/// The portal's worker processes, each with its parent.
+const PORTAL_WORKERS: &[(u32, Daemon)] = &[
+    (
+        709,
+        daemon(
+            710,
+            ("www-data", etc::WWW_DATA.0),
+            "nginx",
+            &["nginx: worker process"],
+            "/usr/sbin/nginx",
+            1_732,
+            (55_876, 6_276, 1),
+            "",
+        ),
+    ),
+    (
+        701,
+        daemon(
+            716,
+            ("www-data", etc::WWW_DATA.0),
+            "php-fpm8.1",
+            &["php-fpm: pool www"],
+            "/usr/sbin/php-fpm8.1",
+            1_761,
+            (203_420, 12_148, 0),
+            "",
+        ),
+    ),
+    (
+        701,
+        daemon(
+            717,
+            ("www-data", etc::WWW_DATA.0),
+            "php-fpm8.1",
+            &["php-fpm: pool www"],
+            "/usr/sbin/php-fpm8.1",
+            1_761,
+            (203_420, 12_148, 0),
+            "",
+        ),
+    ),
 ];
 
 fn kthread(row: &Kthread) -> Proc {
@@ -851,6 +952,10 @@ fn ubuntu_rows(
     )];
     rows.extend(UBUNTU_KTHREADS.iter().map(kthread));
     rows.extend(UBUNTU_DAEMONS.iter().map(daemon_row));
+    rows.extend(PORTAL_WORKERS.iter().map(|(ppid, d)| Proc {
+        ppid: *ppid,
+        ..daemon_row(d)
+    }));
     // Workers the kernel started and retired since boot, as any box that has been up a while has.
     for (offset, comm, ago) in [
         (41, "kworker/0:2-events", 1_340),
@@ -1159,7 +1264,7 @@ fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<Stri
     } else {
         // The images behind the daemons' `exe` links. Sizes [unverified]: plausible for jammy's
         // packages, not recorded (sshd's recorded image is in the binaries table and wins).
-        let binaries: [(&'static str, u64); 19] = [
+        let binaries: [(&'static str, u64); 23] = [
             ("/usr/lib/systemd/systemd", 1_841_488),
             ("/usr/sbin/sshd", 1_070_560),
             ("/usr/sbin/cron", 56_048),
@@ -1179,6 +1284,10 @@ fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<Stri
             ("/usr/libexec/udisks2/udisksd", 559_232),
             ("/usr/sbin/agetty", 64_840),
             ("/usr/sbin/ModemManager", 2_093_216),
+            ("/usr/sbin/php-fpm8.1", 5_486_592),
+            ("/usr/bin/redis-server", 5_310_240),
+            ("/usr/sbin/nginx", 1_242_688),
+            ("/usr/sbin/mysqld", 26_132_744),
         ];
         for (path, len) in binaries {
             if table.procs.iter().any(|p| p.exe == path) {
@@ -1187,6 +1296,18 @@ fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<Stri
                 nodes.insert(path.to_string(), node);
             }
         }
+        // The portal's client programs, there whether or not a daemon runs.
+        for (path, len) in [
+            ("/usr/bin/mysql", 10_394_544_u64),
+            ("/usr/bin/mysqldump", 9_936_592),
+            ("/usr/bin/php8.1", 5_419_056),
+            ("/usr/bin/redis-cli", 1_054_832),
+        ] {
+            let mut node = stub_binary(path, len);
+            node.meta.mtime = boot;
+            nodes.insert(path.to_string(), node);
+        }
+        nodes.insert("/usr/bin/php".to_string(), link_node("php8.1", boot));
         let mut dir = Node::directory(vec!["systemd".to_string()]);
         dir.meta.mtime = boot;
         nodes.insert("/usr/lib/systemd".to_string(), dir);
@@ -1612,6 +1733,8 @@ fn status_text(table: &Table, p: &Proc) -> String {
         103 => 105,
         104 => 106,
         106 => 108,
+        113 => etc::MYSQL.1,
+        114 => etc::REDIS.1,
         other => other,
     };
     lines.push(format!("Gid:\t{gid}\t{gid}\t{gid}\t{gid}"));

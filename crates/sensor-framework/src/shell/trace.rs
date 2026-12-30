@@ -206,6 +206,12 @@ pub enum HandlerId {
     /// `systemctl` and `crontab`: the modeled units and the session's crontab file.
     Systemctl,
     Crontab,
+    /// `mysql`, `mysqldump` and `redis-cli` over the made-up portal, and the version options of
+    /// the servers behind it. Nothing connects anywhere.
+    Mysql,
+    Mysqldump,
+    RedisCli,
+    PortalServer,
     /// `who` and `w`: the session's own login, from the process table.
     Who,
     W,

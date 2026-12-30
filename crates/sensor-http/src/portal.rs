@@ -80,17 +80,9 @@ pub fn respond(v: &Visit<'_>) -> Option<Page> {
             ));
             Some(page)
         }
-        "/.git/HEAD" if read && canary::active().is_some() => Some(file("ref: refs/heads/main\n")),
+        "/.git/HEAD" if read && canary::active().is_some() => Some(file(canary::GIT_HEAD)),
         "/.git/config" if read => {
-            let password = canary::active()?.password(Place::WebGit, v.source);
-            let mut page = file(&format!(
-                "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\
-                 \tlogallrefupdates = true\n[remote \"origin\"]\n\
-                 \turl = http://deploy:{password}@{}/git/portal.git\n\
-                 \tfetch = +refs/heads/*:refs/remotes/origin/*\n\
-                 [branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n",
-                persona::hostname()
-            ));
+            let mut page = file(&canary::active()?.web_git(v.source));
             page.action = Some("git_config_read");
             Some(page)
         }

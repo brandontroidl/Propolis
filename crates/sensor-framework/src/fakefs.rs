@@ -605,6 +605,51 @@ impl Builder {
         self.nodes.insert(path.to_string(), Node::symlink(target));
     }
 
+    /// The made-up portal's site and configuration (`crate::portal_files`), each entry listed in
+    /// its directory, and every directory on the way made and listed.
+    fn portal(&mut self) {
+        for &(path, content, permissions, (uid, gid)) in crate::portal_files::FILES {
+            let mut node = match path.strip_suffix('/') {
+                Some(_) => {
+                    let mut dir = Node::directory(Vec::new());
+                    dir.meta.mode = 0o040_000 | permissions;
+                    dir
+                }
+                None => Node::regular(Blob::from_bytes(content), MODE_REGULAR | permissions),
+            };
+            node.meta.uid = uid;
+            node.meta.gid = gid;
+            self.list(path.trim_end_matches('/'), node);
+        }
+        self.list(
+            "/etc/nginx/sites-enabled/portal",
+            Node::symlink("/etc/nginx/sites-available/portal"),
+        );
+    }
+
+    /// Put `node` at `path` and name it in its directory, making and naming what is missing above.
+    fn list(&mut self, path: &str, node: Node) {
+        self.nodes.insert(path.to_string(), node);
+        let mut path = path;
+        while let Some((parent, name)) = path.rsplit_once('/') {
+            let parent = if parent.is_empty() { "/" } else { parent };
+            let above = self
+                .nodes
+                .entry(parent.to_string())
+                .or_insert_with(|| Node::directory(Vec::new()));
+            if let NodeKind::Directory(listing) = &mut above.kind
+                && !listing.entries.iter().any(|entry| entry == name)
+            {
+                listing.entries.push(name.to_string());
+                listing.entries.sort_unstable();
+            }
+            if parent == "/" {
+                break;
+            }
+            path = parent;
+        }
+    }
+
     fn device(&mut self, path: &str, device: Device) {
         self.nodes.insert(path.to_string(), Node::device(device));
     }
@@ -684,16 +729,35 @@ impl FakeFs {
     /// set. Call it before sharing.
     pub fn with_canaries(mut self, reader: std::net::IpAddr) -> Self {
         if let Some(canaries) = crate::canary::active() {
-            self.planted = Arc::new(
-                canaries
-                    .shell_files(reader)
-                    .into_iter()
-                    .map(|(path, text)| {
-                        let node = Node::regular(Blob::from_bytes(text), MODE_REGULAR | 0o600);
-                        (path.to_string(), node)
-                    })
-                    .collect(),
-            );
+            let mut planted = HashMap::new();
+            for (path, text) in canaries.shell_files(reader) {
+                let site = path.starts_with("/var/www/");
+                let own = |mut node: Node| {
+                    // The site's checkout is `deploy`'s, and the web server reads it.
+                    if site {
+                        node.meta.uid = etc::DEPLOY.0;
+                        node.meta.gid = etc::WWW_DATA.1;
+                    }
+                    node
+                };
+                let mode = MODE_REGULAR | if site { 0o644 } else { 0o600 };
+                if let Some((parent, name)) = path.rsplit_once('/')
+                    && parent.ends_with("/.git")
+                {
+                    let dir = planted
+                        .entry(parent.to_string())
+                        .or_insert_with(|| own(Node::directory(Vec::new())));
+                    if let NodeKind::Directory(listing) = &mut dir.kind {
+                        listing.entries.push(name.to_string());
+                        listing.entries.sort_unstable();
+                    }
+                }
+                planted.insert(
+                    path.to_string(),
+                    own(Node::regular(Blob::from_bytes(text), mode)),
+                );
+            }
+            self.planted = Arc::new(planted);
         }
         self
     }
@@ -1000,6 +1064,7 @@ impl FakeFs {
         for (alias, unit) in [
             ("sshd.service", "ssh.service"),
             ("syslog.service", "rsyslog.service"),
+            ("redis.service", "redis-server.service"),
         ] {
             b.symlink(
                 &format!("/etc/systemd/system/{alias}"),
@@ -1091,6 +1156,8 @@ impl FakeFs {
         b.symlink("/dev/stdout", "/proc/self/fd/1");
         b.symlink("/dev/stderr", "/proc/self/fd/2");
         b.symlink("/dev/fd", "/proc/self/fd");
+
+        b.portal();
 
         Self::from_snapshot(b.finish(&MOUNT_TABLE))
     }
@@ -2689,11 +2756,11 @@ mod tests {
 /dev/mqueue:
 /dev/pts: 0 ptmx
 /dev/shm:
-/etc: alternatives default group gshadow hostname hosts mtab netplan os-release passwd resolv.conf shadow systemd
+/etc: alternatives default group gshadow hostname hosts mtab mysql netplan nginx os-release passwd php redis resolv.conf shadow systemd
 /etc/systemd: system user
-/etc/systemd/system: getty.target.wants graphical.target.wants multi-user.target.wants sshd.service sysinit.target.wants syslog.service
+/etc/systemd/system: getty.target.wants graphical.target.wants multi-user.target.wants redis.service sshd.service sysinit.target.wants syslog.service
 /etc/systemd/system/sysinit.target.wants: apparmor.service blk-availability.service keyboard-setup.service lvm2-monitor.service multipathd.service systemd-timesyncd.service
-/home: ubuntu
+/home: deploy ubuntu
 /mnt:
 /root: .bashrc .cache .profile .ssh
 /run: lock user
@@ -2714,7 +2781,7 @@ mod tests {
 /sys/kernel/tracing:
 /tmp:
 /usr: bin games include lib lib32 lib64 libx32 local sbin share src
-/var: backups cache lib local lock log mail opt run spool tmp
+/var: backups cache lib local lock log mail opt run spool tmp www
 /var/spool: cron
 /var/spool/cron: crontabs
 /var/spool/cron/crontabs:

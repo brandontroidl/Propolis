@@ -46,6 +46,12 @@
 
 ### Added
 
+- **The fake shell runs the made-up business too** - inside SSH and telnet, `ps`, `ss`, `systemctl`,
+  `dpkg` and `/etc/passwd` now show the nginx, php-fpm, MySQL and Redis whose ports are open, with
+  their configuration and the site under `/var/www/portal`. `mysql`, `mysqldump` and `redis-cli`
+  answer from the made-up data, at their own prompts when typed at a terminal; a password typed there
+  is not echoed or kept, only compared with the canaries
+  (`crates/sensor-framework/src/shell/dbclient.rs#FakeShell::cmd_mysql`).
 - **A made-up business behind HTTP, MySQL and Redis** - the web server is now a customer portal with a
   sign-in and admin pages instead of nginx's default page; MySQL answers queries after the login, where
   it used to hang up, and records them; Redis holds the portal's cache and answers `KEYS`, `SAVE`,

@@ -226,7 +226,8 @@ pub async fn handle_connection<S>(
         // A session asked to let go while it waits for its next line ends now, not at its idle
         // timeout; the line half read is not needed.
         let next = tokio::select! {
-            line = reader.read_line(&mut stream, true) => Some(line),
+            // A password a client in the shell asked for is not echoed or kept.
+            line = reader.read_line(&mut stream, !shell.hides_input()) => Some(line),
             () = session_memory::evicted(account) => None,
         };
         let Some(next) = next else {
@@ -870,7 +871,10 @@ impl LineReader {
                 break;
             }
         }
-        self.capture_bytes(&consumed);
+        // A line that is not echoed is a password.
+        if echo {
+            self.capture_bytes(&consumed);
+        }
         line
     }
 }

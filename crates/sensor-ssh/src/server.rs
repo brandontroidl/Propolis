@@ -1398,7 +1398,11 @@ async fn handle_session(
                                 }
                                 let byte = data[at];
                                 at += 1;
-                                typed.push(byte);
+                                // A password a client asked for is neither echoed nor kept.
+                                let secret = shell.hides_input();
+                                if !secret {
+                                    typed.push(byte);
+                                }
                                 match byte {
                                     b'\r' | b'\n' => {
                                         // Swallow the LF of a CR-LF pair so Enter is one line, not two.
@@ -1410,7 +1414,7 @@ async fn handle_session(
                                         if pty {
                                             responses.extend_from_slice(b"\r\n");
                                         }
-                                        if !line_buf.is_empty() {
+                                        if secret || !line_buf.is_empty() {
                                             let line =
                                                 String::from_utf8_lossy(line_buf).to_string();
                                             line_buf.clear();
@@ -1455,7 +1459,7 @@ async fn handle_session(
                                     // Backspace / DEL: erase the last char on screen too.
                                     0x7f | 0x08 => {
                                         prev_cr = false;
-                                        if line_buf.pop().is_some() && pty {
+                                        if line_buf.pop().is_some() && pty && !secret {
                                             responses.extend_from_slice(b"\x08 \x08");
                                         }
                                     }
@@ -1463,7 +1467,7 @@ async fn handle_session(
                                     b if b >= 0x20 => {
                                         prev_cr = false;
                                         line_buf.push(b);
-                                        if pty {
+                                        if pty && !secret {
                                             responses.push(b);
                                         }
                                         // Flush a too-long line so a stream of non-newline bytes cannot

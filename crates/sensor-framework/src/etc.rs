@@ -46,8 +46,11 @@ tss:x:109:113:TPM software stack,,,:/var/lib/tpm:/bin/false
 landscape:x:110:114::/var/lib/landscape:/usr/sbin/nologin
 fwupd-refresh:x:111:115:fwupd-refresh user,,,:/run/systemd:/usr/sbin/nologin
 usbmux:x:112:46:usbmux daemon,,,:/var/lib/usbmux:/usr/sbin/nologin
+mysql:x:113:116:MySQL Server,,,:/nonexistent:/bin/false
+redis:x:114:117::/var/lib/redis:/usr/sbin/nologin
 ubuntu:x:1000:1000:Ubuntu:/home/ubuntu:/bin/bash
 lxd:x:999:100::/var/snap/lxd/common/lxd:/bin/false
+deploy:x:1001:1001::/home/deploy:/bin/bash
 ";
 
 pub const GROUP: &str = "root:x:0:
@@ -104,7 +107,10 @@ tcpdump:x:112:
 tss:x:113:
 landscape:x:114:
 fwupd-refresh:x:115:
+mysql:x:116:
+redis:x:117:
 ubuntu:x:1000:
+deploy:x:1001:
 ";
 
 /// The `shadow` group's id, which owns `/etc/shadow` and `/etc/gshadow`.
@@ -112,6 +118,14 @@ pub const SHADOW_GID: u32 = 42;
 
 /// The `crontab` group's id, which owns cron's spool and every table `crontab` installs.
 pub const CRONTAB_GID: u32 = 104;
+
+/// `adm`, which may read the logs.
+pub const ADM_GID: u32 = 4;
+/// The accounts the portal runs as, as `(uid, gid)`.
+pub const WWW_DATA: (u32, u32) = (33, 33);
+pub const MYSQL: (u32, u32) = (113, 116);
+pub const REDIS: (u32, u32) = (114, 117);
+pub const DEPLOY: (u32, u32) = (1001, 1001);
 
 /// The units a stock 22.04 server image enables, by the target whose `.wants` directory links
 /// them: what `systemctl enable` left behind (`[Install] WantedBy=` of each unit) [unverified:
@@ -122,7 +136,11 @@ pub const ENABLED_UNITS: &[(&str, &str)] = &[
     ("multi-user.target", "ModemManager.service"),
     ("multi-user.target", "console-setup.service"),
     ("multi-user.target", "cron.service"),
+    ("multi-user.target", "mysql.service"),
     ("multi-user.target", "networkd-dispatcher.service"),
+    ("multi-user.target", "nginx.service"),
+    ("multi-user.target", "php8.1-fpm.service"),
+    ("multi-user.target", "redis-server.service"),
     ("multi-user.target", "rsyslog.service"),
     ("multi-user.target", "setvtrgb.service"),
     ("multi-user.target", "snapd.apparmor.service"),
@@ -155,28 +173,36 @@ const CRYPT64: &[u8; 64] = b"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm
 /// in with a password, which a locked `root:*` entry would contradict.
 pub fn root_password_hash() -> &'static str {
     static HASH: OnceLock<String> = OnceLock::new();
-    HASH.get_or_init(|| {
-        // `RandomState` is seeded from the operating system's randomness per process.
-        let random = std::collections::hash_map::RandomState::new();
-        let mut text = String::from("$y$j9T$");
-        let draw = |count: usize, out: &mut String, round: u64| {
-            for index in 0..count {
-                let mut hasher = random.build_hasher();
-                hasher.write_u64(round);
-                hasher.write_usize(index);
-                let value = hasher.finish();
-                let symbol = CRYPT64
-                    .get(usize::try_from(value % 64).unwrap_or(0))
-                    .copied()
-                    .unwrap_or(b'.');
-                out.push(char::from(symbol));
-            }
-        };
-        draw(22, &mut text, 1);
-        text.push('$');
-        draw(43, &mut text, 2);
-        text
-    })
+    HASH.get_or_init(random_hash)
+}
+
+/// The same for `deploy`, which has a password too.
+fn deploy_password_hash() -> &'static str {
+    static HASH: OnceLock<String> = OnceLock::new();
+    HASH.get_or_init(random_hash)
+}
+
+fn random_hash() -> String {
+    // `RandomState` is seeded from the operating system's randomness per process.
+    let random = std::collections::hash_map::RandomState::new();
+    let mut text = String::from("$y$j9T$");
+    let draw = |count: usize, out: &mut String, round: u64| {
+        for index in 0..count {
+            let mut hasher = random.build_hasher();
+            hasher.write_u64(round);
+            hasher.write_usize(index);
+            let value = hasher.finish();
+            let symbol = CRYPT64
+                .get(usize::try_from(value % 64).unwrap_or(0))
+                .copied()
+                .unwrap_or(b'.');
+            out.push(char::from(symbol));
+        }
+    };
+    draw(22, &mut text, 1);
+    text.push('$');
+    draw(43, &mut text, 2);
+    text
 }
 
 /// `/etc/shadow`: root's hash, a locked field for every system account and the image user.
@@ -192,6 +218,10 @@ pub fn shadow() -> String {
                 root_password_hash()
             ),
             "ubuntu" => format!("ubuntu:!:{ACCOUNTS_DAY}:0:99999:7:::\n"),
+            "deploy" => format!(
+                "deploy:{}:{ROOT_PASSWORD_DAY}:0:99999:7:::\n",
+                deploy_password_hash()
+            ),
             "lxd" => format!("lxd:!:{ACCOUNTS_DAY}::::::\n"),
             other => format!("{other}:*:{ACCOUNTS_DAY}:0:99999:7:::\n"),
         };
@@ -410,6 +440,10 @@ mod tests {
         assert!(shadow.starts_with(&format!("root:{hash}:19790:0:99999:7:::\n")));
         assert_eq!(shadow.lines().count(), PASSWD.lines().count());
         for line in shadow.lines().skip(1) {
+            if line.starts_with("deploy:") {
+                assert!(line.starts_with("deploy:$y$j9T$") && !line.contains(hash));
+                continue;
+            }
             let field = line.split(':').nth(1).unwrap();
             assert!(field == "*" || field == "!", "{line}");
         }

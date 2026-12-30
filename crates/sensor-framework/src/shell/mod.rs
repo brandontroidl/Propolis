@@ -69,6 +69,7 @@ mod binview;
 mod builtins;
 mod busybox;
 mod cfmt;
+mod dbclient;
 mod dd;
 mod envtools;
 mod eval;
@@ -445,6 +446,8 @@ pub struct FakeShell {
     frames: Vec<Frame>,
     hostname: String,
     clock: Clock,
+    /// The database client whose prompt the terminal is at, in the shell's place.
+    client: Option<Box<dbclient::Client>>,
     /// What the engine decided for the current input line; reset at the top of `handle_input`.
     trace: LineTrace,
     /// Commands open at this moment, outermost first. A re-entrant dispatch pushes; closing pops
@@ -727,6 +730,7 @@ impl FakeShell {
             loop_depth: 0,
             busybox_depth: 0,
             props: std::collections::BTreeMap::new(),
+            client: None,
             session_started: chrono::Utc::now(),
             held: None,
             tty_input: context != ShellContext::ExecC,
@@ -799,6 +803,7 @@ impl FakeShell {
                 loop_depth: self.loop_depth,
                 busybox_depth: self.busybox_depth,
                 props: self.props.clone(),
+                client: self.client.clone(),
                 session_started: self.session_started,
                 held: self.held.clone(),
                 tty_input: self.tty_input,
@@ -899,6 +904,9 @@ impl FakeShell {
     /// The prompt for the active shell level. Exec requests have no prompt. While a construct is
     /// incomplete the continuation prompt (PS2) stands in for it.
     pub fn prompt(&self) -> String {
+        if let Some(prompt) = self.client_prompt() {
+            return prompt.to_string();
+        }
         // A shell writes its prompt to standard error; after `exec 2>/dev/null` there is none.
         if !self.state().fds.stderr_is_terminal() {
             return String::new();
@@ -1072,6 +1080,9 @@ impl FakeShell {
     /// input at once. A sensor that delivers the session's input to such a command uses
     /// [`Self::start_line`] instead.
     pub fn handle_input(&mut self, line: impl AsRef<[u8]>) -> (CommandResult, Vec<SensorEvent>) {
+        if let Some(taken) = self.take_password(line.as_ref()) {
+            return taken;
+        }
         let Some((decoded, mut events)) = self.begin_input(line.as_ref()) else {
             return (CommandResult::silent(0), Vec::new());
         };
@@ -1099,6 +1110,9 @@ impl FakeShell {
     /// on record however its input ends. A waiting line's event carries no `status`: that is not
     /// known until it runs.
     pub fn start_line(&mut self, line: impl AsRef<[u8]>) -> (LineStep, Vec<SensorEvent>) {
+        if let Some((output, events)) = self.take_password(line.as_ref()) {
+            return (LineStep::Ran(output), events);
+        }
         let raw = String::from_utf8_lossy(line.as_ref()).into_owned();
         let Some((decoded, mut events)) = self.begin_input(raw.as_bytes()) else {
             return (LineStep::Ran(CommandResult::silent(0)), Vec::new());
@@ -1283,7 +1297,9 @@ impl FakeShell {
     /// command at all.
     fn begin_input(&mut self, line: &[u8]) -> Option<(String, Vec<SensorEvent>)> {
         let raw = String::from_utf8_lossy(line);
-        self.record_history(&raw);
+        if self.client.is_none() {
+            self.record_history(&raw);
+        }
         self.begin_line();
         self.line_command = sanitize_value(&raw, MAX_COMMAND_LEN);
         if raw.trim().is_empty() {
@@ -1464,6 +1480,9 @@ impl FakeShell {
     /// probe, so the bot never got the "applet not found" reply it waits for and left before its
     /// download stage (observed live 2026-09-06).
     fn run_input(&mut self, decoded: &str) -> CommandResult {
+        if self.client.is_some() {
+            return self.client_line(decoded);
+        }
         if self.context == ShellContext::ExecC {
             // An exec request is one complete command string, as `bash -c` gets it: there is no
             // next line to finish an open construct, so it is parsed whole.
@@ -3750,6 +3769,8 @@ mod busybox_tests;
 mod classify_tests;
 #[cfg(test)]
 mod command_lines_tests;
+#[cfg(test)]
+mod dbclient_tests;
 #[cfg(test)]
 mod dd_tests;
 #[cfg(test)]

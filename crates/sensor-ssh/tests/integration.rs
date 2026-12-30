@@ -2394,6 +2394,50 @@ async fn an_exec_that_reads_no_input_completes_without_eof() {
     handle.abort();
 }
 
+/// `mysql -p` inside the shell asks for a password: it is not echoed, no file of the sensor holds
+/// it, and the client's prompt takes over until it is left.
+#[tokio::test]
+async fn a_password_typed_at_the_mysql_client_is_not_echoed_or_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, handle) = start_server(dir.path()).await;
+    let session = login(addr).await;
+    let mut channel = open_shell(&session).await;
+
+    channel
+        .data(&b"mysql -u root -p\rnot-a-canary-771\rselect 1+1;\rexit\r"[..])
+        .await
+        .unwrap();
+    let seen = read_to_prompt(&mut channel).await;
+    assert!(seen.contains("Enter password: \r\nWelcome"), "{seen}");
+    assert!(seen.contains("mysql> ") && seen.contains("Bye"), "{seen}");
+    // A binary flood makes the sensor keep what the shell was typed.
+    let mut flood = vec![0xffu8; 400];
+    flood.push(b'\r');
+    channel.data(&flood[..]).await.unwrap();
+    read_to_prompt(&mut channel).await;
+    drop(channel);
+    drop(session);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    handle.abort();
+
+    assert!(!seen.contains("not-a-canary-771"), "{seen}");
+    let mut dirs = vec![dir.path().to_path_buf()];
+    let mut kept = Vec::new();
+    while let Some(d) = dirs.pop() {
+        for entry in std::fs::read_dir(d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                kept.extend(std::fs::read(path).unwrap());
+            }
+        }
+    }
+    let kept = String::from_utf8_lossy(&kept);
+    assert!(kept.contains("select 1+1;"), "the statements are recorded");
+    assert!(!kept.contains("not-a-canary-771"));
+}
+
 /// Read a pty shell channel until its output ends with the prompt.
 async fn read_to_prompt(channel: &mut russh::Channel<russh::client::Msg>) -> String {
     let mut out = Vec::new();

@@ -1,6 +1,7 @@
 pub mod mongodb;
 pub mod mssql;
 pub mod mysql;
+pub mod mysql_query;
 pub mod postgresql;
 mod tds_tls;
 pub mod vnc;

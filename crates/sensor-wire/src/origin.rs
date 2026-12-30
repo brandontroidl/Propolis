@@ -193,9 +193,14 @@ pub const SENSORS: &[SensorRow] = &[
         authenticates: true,
         summarizes: true,
     },
+    // The mysql and postgresql listeners go on to record the queries a client sends after its login.
     SensorRow {
         sensor: "mysql",
-        signals: CRED_SIGNALS,
+        signals: &[
+            SIGNAL_HONEYPOT_CONNECTION,
+            SIGNAL_HONEYPOT_LOGIN_ATTEMPT,
+            SIGNAL_HONEYPOT_COMMAND_EXEC,
+        ],
         protocols: &[PROTO_TCP],
         authenticates: true,
         summarizes: true,
@@ -207,7 +212,6 @@ pub const SENSORS: &[SensorRow] = &[
         authenticates: true,
         summarizes: true,
     },
-    // The postgresql listener goes on to record the queries a client sends after its login.
     SensorRow {
         sensor: "postgresql",
         signals: &[
@@ -486,7 +490,13 @@ mod tests {
         ("dns", "connection command_exec", "udp tcp", false, false),
         ("catchall", "catchall_probe", "tcp udp", false, false),
         ("vnc", "connection login_attempt", "tcp", true, true),
-        ("mysql", "connection login_attempt", "tcp", true, true),
+        (
+            "mysql",
+            "connection login_attempt command_exec",
+            "tcp",
+            true,
+            true,
+        ),
         ("mssql", "connection login_attempt", "tcp", true, true),
         (
             "postgresql",

@@ -143,11 +143,11 @@ impl Drop for Server {
 }
 
 #[tokio::test]
-async fn https_get_root_serves_nginx_page_and_tags_events_tls() {
+async fn https_get_root_leads_to_the_portal_and_tags_events_tls() {
     let srv = Server::start_tls(test_bounds()).await;
     let response = srv.https_get_root().await;
-    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-    assert!(response.contains("Welcome to nginx!"));
+    assert!(response.starts_with("HTTP/1.1 302 Found"), "{response}");
+    assert!(response.contains("Location: /login"));
 
     let events = srv.events().await;
     let conn: Vec<_> = events
@@ -194,7 +194,7 @@ async fn plain_listener_events_have_no_tls_key() {
     conn.write_all(GET_ROOT.as_bytes()).await.unwrap();
     let mut buf = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(3), conn.read_to_end(&mut buf)).await;
-    assert!(String::from_utf8_lossy(&buf).starts_with("HTTP/1.1 200 OK"));
+    assert!(String::from_utf8_lossy(&buf).starts_with("HTTP/1.1 302 Found"));
 
     let events = srv.events().await;
     assert_eq!(events.len(), 2);
@@ -217,7 +217,7 @@ async fn plaintext_to_the_tls_port_is_dropped_without_events_and_the_listener_su
     assert!(srv.events().await.is_empty());
 
     let response = srv.https_get_root().await;
-    assert!(response.starts_with("HTTP/1.1 200 OK"));
+    assert!(response.starts_with("HTTP/1.1 302 Found"));
 }
 
 #[tokio::test]
@@ -613,7 +613,7 @@ async fn a_valid_private_pair_brings_up_the_tls_listener_in_the_binary() {
         .await
         .unwrap()
         .unwrap();
-    assert!(String::from_utf8_lossy(&buf).starts_with("HTTP/1.1 200 OK"));
+    assert!(String::from_utf8_lossy(&buf).starts_with("HTTP/1.1 302 Found"));
 }
 
 /// A non-UTF-8 value on any TLS variable is invalid, never read as unset (which would start the

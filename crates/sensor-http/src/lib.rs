@@ -3,6 +3,7 @@ pub mod crawler;
 pub mod event;
 pub mod forward;
 pub mod handler;
+pub mod portal;
 pub mod proxy;
 pub mod redact;
 

@@ -46,6 +46,11 @@
 
 ### Added
 
+- **A made-up business behind HTTP, MySQL and Redis** - the web server is now a customer portal with a
+  sign-in and admin pages instead of nginx's default page; MySQL answers queries after the login, where
+  it used to hang up, and records them; Redis holds the portal's cache and answers `KEYS`, `SAVE`,
+  `FLUSHALL` and the rest of what a takeover runs. The three agree with each other, and each plants
+  canaries. Upgrade the control plane before the collectors: an older intake refuses MySQL queries.
 - **Two scripts set up a collector** - `deploy/collector-bundle.sh` on the control plane packs a new
   site's certificates and settings, and `deploy/collector-join.sh` checks the new host, installs them,
   and waits for the gateway to acknowledge a batch.

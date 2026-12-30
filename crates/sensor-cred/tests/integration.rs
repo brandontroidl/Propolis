@@ -765,3 +765,49 @@ fn walk_rs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     walk(dir, &mut files);
     files
 }
+
+/// The session goes on after the login: the statement is answered and recorded.
+#[tokio::test]
+async fn mysql_answers_and_records_a_query() {
+    async fn packet(conn: &mut TcpStream) -> Vec<u8> {
+        let mut header = [0u8; 4];
+        conn.read_exact(&mut header).await.unwrap();
+        let mut body = vec![0u8; u32::from_le_bytes([header[0], header[1], header[2], 0]) as usize];
+        conn.read_exact(&mut body).await.unwrap();
+        body
+    }
+    fn framed(seq: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = (body.len() as u32).to_le_bytes()[..3].to_vec();
+        out.push(seq);
+        out.extend_from_slice(body);
+        out
+    }
+    let srv = TestServer::start("mysql").await;
+    let mut conn = TcpStream::connect(srv.addr).await.unwrap();
+    packet(&mut conn).await;
+    let mut login = 0x0000_f7ffu32.to_le_bytes().to_vec();
+    login.extend_from_slice(&16_777_216u32.to_le_bytes());
+    login.push(0x21);
+    login.extend_from_slice(&[0; 23]);
+    login.extend_from_slice(b"root\0\x04abcdportal\0");
+    conn.write_all(&framed(1, &login)).await.unwrap();
+    assert_eq!(packet(&mut conn).await[0], 0x00);
+    conn.write_all(&framed(0, b"\x03select count(*) from users"))
+        .await
+        .unwrap();
+    // One column: its count, its definition, the end of the list, one row, the end.
+    assert_eq!(packet(&mut conn).await, [1]);
+    packet(&mut conn).await;
+    assert_eq!(packet(&mut conn).await[0], 0xfe);
+    assert_eq!(packet(&mut conn).await, b"\x0212");
+    assert_eq!(packet(&mut conn).await[0], 0xfe);
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let events = srv.events().await;
+    let query = events
+        .iter()
+        .find(|e| e.signal_type == sensor_wire::SIGNAL_HONEYPOT_COMMAND_EXEC)
+        .unwrap();
+    assert_eq!(query.metadata["command"], "select count(*) from users");
+    srv.handle.abort();
+}

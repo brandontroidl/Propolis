@@ -18,6 +18,10 @@
 //! commands earlier. The map is session-scoped and capped (`MAX_KEYS`, `MAX_STORE_BYTES`, and
 //! past a small floor the pool every session shares, see `memory.rs`); nothing persists between
 //! connections and nothing behind it is real.
+//!
+//! Beside what the session writes, database 0 holds the made-up portal's cache
+//! (`sensor_framework::decoy::cache`), so `KEYS *` finds something, and the commands a takeover
+//! runs after `SET` (`SAVE`, `FLUSHALL`, `MODULE LOAD`) are answered and recorded.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -30,7 +34,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use sensor_framework::listener::normalize_dual_stack;
 use sensor_framework::sanitize_value;
 use sensor_framework::{
-    CaptureMemoryBudget, ConnectionBounds, EventEmitter, Uuid, WanResolver, persona,
+    CaptureMemoryBudget, ConnectionBounds, EventEmitter, Uuid, WanResolver, decoy, persona,
 };
 use sensor_wire::{
     PROTO_TCP, SIGNAL_HONEYPOT_COMMAND_EXEC, SIGNAL_HONEYPOT_CONNECTION,
@@ -362,7 +366,8 @@ fn canned_info() -> String {
          # Cluster\r\n\
          cluster_enabled:0\r\n\
          \r\n\
-         # Keyspace\r\n"
+         # Keyspace\r\n\
+         db0:keys=6,expires=0,avg_ttl=0\r\n"
     )
 }
 
@@ -397,6 +402,11 @@ pub struct Session {
     store_bytes: usize,
     /// The store's charge to the shared pool.
     store_memory: Charge,
+    /// The portal's cache, until this session deletes or replaces a key of it. Built when first
+    /// asked for: most sessions never look.
+    decoy: Option<Vec<(String, String)>>,
+    /// The database `SELECT` chose.
+    database: u8,
     /// Connection arrived over TLS; stamped on every event as `"tls": true`.
     tls: bool,
 }
@@ -428,6 +438,8 @@ impl Session {
             keys: HashMap::new(),
             store_bytes: 0,
             store_memory: Charge::new(pool, memory::STORE_FLOOR),
+            decoy: None,
+            database: 0,
             tls: false,
         }
     }
@@ -502,8 +514,189 @@ impl Session {
             "GET" => self.handle_get(args),
             "SLAVEOF" | "REPLICAOF" => self.handle_replicaof(&cmd, args),
             "EVAL" | "SCRIPT" => self.handle_eval(&cmd, args),
+            "KEYS" | "SCAN" | "DBSIZE" | "EXISTS" | "TYPE" | "TTL" | "STRLEN" | "ECHO"
+            | "SELECT" | "CLIENT" | "COMMAND" | "LASTSAVE" | "TIME" | "QUIT" => {
+                (self.look(&cmd, args), vec![])
+            }
+            "SAVE" | "BGSAVE" | "BGREWRITEAOF" | "FLUSHALL" | "FLUSHDB" | "DEL" | "UNLINK"
+            | "MODULE" => self.handle_change(&cmd, args),
             _ => (resp::error_reply(&unknown_command_error(args)), vec![]),
         }
+    }
+
+    fn decoy(&mut self) -> &mut Vec<(String, String)> {
+        let reader = self.source_ip;
+        self.decoy.get_or_insert_with(|| decoy::cache(reader))
+    }
+
+    /// Every key a client sees: the portal's in database 0, and this session's own.
+    fn key_names(&mut self) -> Vec<Vec<u8>> {
+        let mut names: Vec<Vec<u8>> = self.keys.keys().cloned().collect();
+        if self.database == 0 {
+            names.extend(self.decoy().iter().map(|(k, _)| k.clone().into_bytes()));
+        }
+        names
+    }
+
+    /// The portal value under `key`, if this session has not covered or deleted it.
+    fn decoy_value(&mut self, key: &[u8]) -> Option<String> {
+        if self.database != 0 {
+            return None;
+        }
+        self.decoy()
+            .iter()
+            .find(|(k, _)| k.as_bytes() == key)
+            .map(|(_, v)| v.clone())
+    }
+
+    /// Commands that only look: no event, like GET of a key the session set.
+    fn look(&mut self, cmd: &str, args: &[&[u8]]) -> Vec<u8> {
+        let wrong_arity = || {
+            resp::error_reply(&format!(
+                "ERR wrong number of arguments for '{}' command",
+                cmd.to_ascii_lowercase()
+            ))
+        };
+        let needs = match cmd {
+            "KEYS" | "TYPE" | "TTL" | "STRLEN" | "ECHO" | "SELECT" | "SCAN" | "EXISTS" => 2,
+            _ => 1,
+        };
+        if args.len() < needs
+            || (args.len() > needs && !matches!(cmd, "SCAN" | "EXISTS" | "CLIENT" | "COMMAND"))
+        {
+            return wrong_arity();
+        }
+        let length = |s: &mut Self, key: &[u8]| {
+            s.keys
+                .get(key)
+                .map(Vec::len)
+                .or_else(|| s.decoy_value(key).map(|v| v.len()))
+        };
+        match cmd {
+            "KEYS" => array(self.key_names().iter().filter(|k| glob(k, args[1]))),
+            "SCAN" => {
+                let pattern = args
+                    .iter()
+                    .position(|a| a.eq_ignore_ascii_case(b"match"))
+                    .and_then(|i| args.get(i + 1))
+                    .copied()
+                    .unwrap_or(b"*");
+                // Everything in one pass; cursor 0 says the scan is over.
+                let mut out = b"*2\r\n$1\r\n0\r\n".to_vec();
+                out.extend(array(self.key_names().iter().filter(|k| glob(k, pattern))));
+                out
+            }
+            "DBSIZE" => integer(self.key_names().len() as i64),
+            "EXISTS" => {
+                let n = args[1..]
+                    .iter()
+                    .filter(|k| length(self, k).is_some())
+                    .count();
+                integer(n as i64)
+            }
+            "TYPE" => resp::simple_string(if length(self, args[1]).is_some() {
+                "string"
+            } else {
+                "none"
+            }),
+            "TTL" => integer(if length(self, args[1]).is_some() {
+                -1
+            } else {
+                -2
+            }),
+            "STRLEN" => integer(length(self, args[1]).unwrap_or(0) as i64),
+            "ECHO" => resp::bulk_bytes(args[1]),
+            "SELECT" => match std::str::from_utf8(args[1])
+                .ok()
+                .and_then(|n| n.parse().ok())
+            {
+                Some(n @ 0..=15u8) => {
+                    self.database = n;
+                    resp::simple_string("OK")
+                }
+                _ => resp::error_reply("ERR DB index is out of range"),
+            },
+            "CLIENT" => match args.get(1).map(|a| name(a).to_ascii_uppercase()).as_deref() {
+                Some("GETNAME") => resp::nil_bulk_string(),
+                Some("ID") => integer(118),
+                _ => resp::simple_string("OK"),
+            },
+            "COMMAND" => b"*0\r\n".to_vec(),
+            "LASTSAVE" => integer(chrono::Utc::now().timestamp() - 1_207),
+            "TIME" => {
+                let now = chrono::Utc::now();
+                resp::array_of_bulk_strings(&[
+                    &now.timestamp().to_string(),
+                    &now.timestamp_subsec_micros().to_string(),
+                ])
+            }
+            _ => resp::simple_string("OK"),
+        }
+    }
+
+    /// Commands that would change the server or its disk. Each is recorded: `SAVE` after a
+    /// `CONFIG SET dir` is the step that writes a cron job or an SSH key.
+    fn handle_change(&mut self, cmd: &str, args: &[&[u8]]) -> (Vec<u8>, Vec<SensorEvent>) {
+        let captured: Vec<String> = args[1..]
+            .iter()
+            .take(MAX_KEYS)
+            .map(|a| ledger(a, MAX_METADATA_STRING_LEN))
+            .collect();
+        let event = self.build_event(
+            SIGNAL_HONEYPOT_COMMAND_EXEC,
+            self.authenticated,
+            serde_json::json!({
+                "protocol_label": PROTOCOL_LABEL,
+                "command": cmd,
+                "args": captured,
+            }),
+        );
+        let reply = match cmd {
+            "SAVE" => resp::simple_string("OK"),
+            "BGSAVE" => resp::simple_string("Background saving started"),
+            "BGREWRITEAOF" => resp::simple_string("Background append only file rewriting started"),
+            "FLUSHALL" | "FLUSHDB" => {
+                self.keys.clear();
+                self.store_bytes = 0;
+                self.store_memory.set(0);
+                if cmd == "FLUSHALL" || self.database == 0 {
+                    self.decoy = Some(Vec::new());
+                }
+                resp::simple_string("OK")
+            }
+            "DEL" | "UNLINK" => {
+                if args.len() < 2 {
+                    return (
+                        resp::error_reply(&format!(
+                            "ERR wrong number of arguments for '{}' command",
+                            cmd.to_ascii_lowercase()
+                        )),
+                        vec![],
+                    );
+                }
+                let mut gone = 0;
+                for key in &args[1..] {
+                    if let Some(value) = self.keys.remove(*key) {
+                        self.store_bytes -= key.len() + value.len();
+                        gone += 1;
+                    } else if self.decoy_value(key).is_some() {
+                        self.decoy().retain(|(k, _)| k.as_bytes() != *key);
+                        gone += 1;
+                    }
+                }
+                self.store_memory
+                    .set(self.store_bytes + self.keys.len() * memory::ENTRY_OVERHEAD);
+                integer(gone)
+            }
+            // The rogue-master route: the module never arrived, so it cannot load.
+            _ => match args.get(1).map(|a| name(a).to_ascii_uppercase()).as_deref() {
+                Some("LIST") => return (b"*0\r\n".to_vec(), vec![]),
+                _ => resp::error_reply(
+                    "ERR Error loading the extension. Please check the server logs.",
+                ),
+            },
+        };
+        (reply, vec![event])
     }
 
     /// `AUTH <password>` or the Redis 6+ ACL form `AUTH <username> <password>`. Every offered
@@ -624,13 +817,16 @@ impl Session {
         {
             return (resp::error_reply(OOM_REPLY), vec![event]);
         }
+        if self.decoy_value(args[1]).is_some() {
+            self.decoy().retain(|(k, _)| k.as_bytes() != args[1]);
+        }
         self.keys.insert(args[1].to_vec(), args[2].to_vec());
         self.store_bytes = after;
         (resp::simple_string("OK"), vec![event])
     }
 
-    /// `GET <key>`: the value SET earlier this session, else nil. No event: the design spec lists
-    /// an event only for the write side (`SET`), not this read side.
+    /// `GET <key>`: the value SET earlier this session, else the portal's, else nil. Only a read of
+    /// the portal's data is an event.
     fn handle_get(&mut self, args: &[&[u8]]) -> (Vec<u8>, Vec<SensorEvent>) {
         if args.len() != 2 {
             return (
@@ -638,11 +834,23 @@ impl Session {
                 vec![],
             );
         }
-        let reply = match self.keys.get(args[1]) {
-            Some(value) => resp::bulk_bytes(value),
-            None => resp::nil_bulk_string(),
+        if let Some(value) = self.keys.get(args[1]) {
+            return (resp::bulk_bytes(value), vec![]);
+        }
+        let Some(value) = self.decoy_value(args[1]) else {
+            return (resp::nil_bulk_string(), vec![]);
         };
-        (reply, vec![])
+        // Reading the portal's data is what the intruder came for, so it is recorded.
+        let event = self.build_event(
+            SIGNAL_HONEYPOT_COMMAND_EXEC,
+            self.authenticated,
+            serde_json::json!({
+                "protocol_label": PROTOCOL_LABEL,
+                "command": "GET",
+                "key": ledger(args[1], MAX_METADATA_STRING_LEN),
+            }),
+        );
+        (resp::bulk_string(&value), vec![event])
     }
 
     /// `SLAVEOF <host> <port>` / `REPLICAOF <host> <port>` (or `REPLICAOF NO ONE` to detach).
@@ -687,6 +895,50 @@ impl Session {
         );
         (response, vec![event])
     }
+}
+
+fn integer(n: i64) -> Vec<u8> {
+    format!(":{n}\r\n").into_bytes()
+}
+
+fn array<'a>(items: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
+    let (mut count, mut body) = (0, Vec::new());
+    for item in items {
+        count += 1;
+        body.extend(resp::bulk_bytes(item));
+    }
+    let mut out = format!("*{count}\r\n").into_bytes();
+    out.extend(body);
+    out
+}
+
+/// Redis's key pattern with `*` and `?`. A long key against a long pattern is not worth the time:
+/// past 1 KiB only `*` matches.
+fn glob(key: &[u8], pattern: &[u8]) -> bool {
+    if pattern == b"*" {
+        return true;
+    }
+    if key.len() > 1024 || pattern.len() > 1024 {
+        return false;
+    }
+    let (mut i, mut j, mut star) = (0, 0, None);
+    while i < key.len() {
+        match pattern.get(j) {
+            Some(b'*') => {
+                star = Some((j, i));
+                j += 1;
+            }
+            Some(&c) if c == b'?' || c == key[i] => (i, j) = (i + 1, j + 1),
+            _ => match star {
+                Some((s, at)) => {
+                    star = Some((s, at + 1));
+                    (i, j) = (at + 1, s + 1);
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[j..].iter().all(|&c| c == b'*')
 }
 
 /// Handle one accepted Redis connection end to end: emit `honeypot_connection`, then read and
@@ -1002,6 +1254,49 @@ mod tests {
         let obj = metadata_object(&events[0]);
         assert!(!obj.contains_key("password"));
         assert!(!obj.contains_key("credential"));
+    }
+
+    #[test]
+    fn a_takeover_runs_to_its_last_step_and_each_step_is_recorded() {
+        let mut s = new_session();
+        let mut run = |line: &str| {
+            let (reply, events) = s.dispatch(&args(&line.split(' ').collect::<Vec<_>>()));
+            let commands: Vec<String> = events
+                .iter()
+                .map(|e| e.metadata["command"].as_str().unwrap_or("").to_string())
+                .collect();
+            (String::from_utf8(reply).unwrap(), commands)
+        };
+        assert_eq!(run("DBSIZE").0, ":6\r\n");
+        assert!(run("KEYS *").0.starts_with("*6\r\n"));
+        assert!(run("KEYS portal_c*").0.starts_with("*1\r\n"));
+        assert!(
+            run("SCAN 0 MATCH portal_s* COUNT 100")
+                .0
+                .contains("\r\n*5\r\n")
+        );
+        let (value, commands) = run("GET portal_cache:settings");
+        assert!(
+            value.contains("mail_password") && commands == ["GET"],
+            "{value}"
+        );
+        assert_eq!(run("SELECT 1").0, "+OK\r\n");
+        assert_eq!(run("KEYS *").0, "*0\r\n");
+        run("SELECT 0");
+        assert_eq!(run("DEL portal_cache:settings nothing").0, ":1\r\n");
+        assert_eq!(run("EXISTS portal_cache:settings").0, ":0\r\n");
+        assert_eq!(run("FLUSHALL"), ("+OK\r\n".into(), vec!["FLUSHALL".into()]));
+        assert_eq!(run("DBSIZE").0, ":0\r\n");
+        run("SET x payload");
+        assert_eq!(run("DBSIZE").0, ":1\r\n");
+        assert_eq!(run("SAVE"), ("+OK\r\n".into(), vec!["SAVE".into()]));
+        assert!(
+            run("MODULE LOAD /tmp/exp.so")
+                .0
+                .starts_with("-ERR Error loading")
+        );
+        assert_eq!(run("DEL x").0, ":1\r\n");
+        assert_eq!((s.store_bytes, s.keys.len()), (0, 0));
     }
 
     #[test]

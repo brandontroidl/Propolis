@@ -70,12 +70,15 @@ async fn send_request(addr: std::net::SocketAddr, request: &str) -> String {
 }
 
 #[tokio::test]
-async fn get_root_returns_200_html() {
+async fn get_root_leads_to_the_portals_sign_in_page() {
     let srv = TestServer::start().await;
-    let resp = send_request(srv.addr, "GET / HTTP/1.1\r\nHost: test\r\n\r\n").await;
+    let root = send_request(srv.addr, "GET / HTTP/1.1\r\nHost: test\r\n\r\n").await;
+    assert!(root.starts_with("HTTP/1.1 302 Found\r\n"), "{root}");
+    assert!(root.contains("\r\nLocation: /login\r\n"), "{root}");
+    let resp = send_request(srv.addr, "GET /login HTTP/1.1\r\nHost: test\r\n\r\n").await;
     assert!(resp.starts_with("HTTP/1.1 200 OK"), "response: {resp}");
     assert!(resp.contains("Content-Type: text/html"));
-    assert!(resp.contains("Welcome to nginx!"), "response: {resp}");
+    assert!(resp.contains("name=\"password\""), "response: {resp}");
     // The two headers whose absence fingerprinted this sensor must now be present.
     assert!(
         resp.contains("Server: nginx/1.18.0 (Ubuntu)"),
@@ -88,7 +91,7 @@ async fn get_root_returns_200_html() {
 #[tokio::test]
 async fn head_sends_headers_without_a_body() {
     let srv = TestServer::start().await;
-    let resp = send_request(srv.addr, "HEAD / HTTP/1.1\r\nHost: test\r\n\r\n").await;
+    let resp = send_request(srv.addr, "HEAD /login HTTP/1.1\r\nHost: test\r\n\r\n").await;
     assert!(resp.starts_with("HTTP/1.1 200 OK"), "response: {resp}");
     assert!(
         resp.contains("Content-Length: "),
@@ -327,7 +330,7 @@ async fn thousands_of_empty_header_lines_within_16_kib_are_served() {
     request.push_str(&":\r\n".repeat(5400));
     request.push_str("User-Agent: after-the-flood\r\n\r\n");
     let response = send_request(srv.addr, &request).await;
-    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(response.starts_with("HTTP/1.1 302 Found\r\n"), "{response}");
     tokio::time::sleep(Duration::from_millis(200)).await;
     let events = srv.events().await;
     let cmd = events
@@ -487,7 +490,7 @@ async fn malformed_request_drops_connection_without_crashing_listener() {
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     let resp = send_request(srv.addr, "GET / HTTP/1.1\r\nHost: test\r\n\r\n").await;
-    assert!(resp.contains("200 OK"), "listener must survive garbage");
+    assert!(resp.contains("302 Found"), "listener must survive garbage");
     srv.handle.abort();
 }
 
@@ -973,4 +976,67 @@ fn walk_rs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     walk(dir, &mut files);
     files
+}
+
+/// The whole visit an intruder makes: guess a password, look round, upload a script, run it. Each
+/// step is on the ledger by name, and the guessed passwords are not.
+#[tokio::test]
+async fn a_break_in_is_recorded_step_by_step() {
+    let srv = TestServer::start().await;
+    let mut cookie = None;
+    for i in 0..200 {
+        let form = format!("email=admin&password=Guess-{i}-end");
+        let kind = "application/x-www-form-urlencoded";
+        let reply = send_request(srv.addr, &post("/login", kind, &form)).await;
+        if reply.starts_with("HTTP/1.1 302") {
+            let from = reply.find("Set-Cookie: ").unwrap() + 12;
+            cookie = reply[from..].split(';').next().map(str::to_string);
+            break;
+        }
+        assert!(reply.starts_with("HTTP/1.1 422"), "{reply}");
+    }
+    let cookie = cookie.expect("a guessing run gets in");
+    let get = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: t\r\nCookie: {cookie}\r\n\r\n");
+    assert!(
+        send_request(srv.addr, &get("/admin/users"))
+            .await
+            .contains("Administrator")
+    );
+    let body = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"c9.php\"\r\n\r\nx\r\n--b--\r\n";
+    let upload = post("/admin/files", "multipart/form-data; boundary=b", body).replacen(
+        "\r\n",
+        &format!("\r\nCookie: {cookie}\r\n"),
+        1,
+    );
+    assert!(
+        send_request(srv.addr, &upload)
+            .await
+            .contains("File received")
+    );
+    let run = send_request(srv.addr, &get("/uploads/c9.php?cmd=id")).await;
+    assert!(
+        run.starts_with("HTTP/1.1 200 OK") && run.ends_with("\r\n\r\n"),
+        "{run}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let events = srv.events().await;
+    let steps: Vec<&str> = events
+        .iter()
+        .filter_map(|e| e.metadata.get("portal")?.as_str())
+        .filter(|a| *a != "login_refused")
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "login_accepted",
+            "users_viewed",
+            "file_uploaded",
+            "uploaded_script_requested"
+        ]
+    );
+    let ledger = serde_json::to_string(&events).unwrap();
+    assert!(!ledger.contains("Guess-") && !ledger.contains(&cookie[15..]));
+    assert!(ledger.contains("cmd=id") && ledger.contains("c9.php"));
+    srv.handle.abort();
 }

@@ -9,14 +9,22 @@ use sensor_framework::{
     ConnectionBounds, EventEmitter, MaybeTlsStream, TlsServer, Uuid, WanResolver,
 };
 use sensor_wire::{
-    PROTO_TCP, SIGNAL_HONEYPOT_CONNECTION, SIGNAL_HONEYPOT_LOGIN_ATTEMPT, SensorEvent, WIRE_VERSION,
+    PROTO_TCP, SIGNAL_HONEYPOT_COMMAND_EXEC, SIGNAL_HONEYPOT_CONNECTION,
+    SIGNAL_HONEYPOT_LOGIN_ATTEMPT, SensorEvent, WIRE_VERSION,
 };
 
+use crate::mysql_query::{Answer, Session, VERSION};
 use crate::{with_tls, write_flush};
 
 const PROTOCOL_LABEL: &str = "mysql";
 const MAX_PACKET_SIZE: usize = 65536;
 const CLIENT_SSL: u32 = 0x0000_0800;
+const CLIENT_CONNECT_WITH_DB: u32 = 0x0000_0008;
+/// Commands one session may send, as for the PostgreSQL listener. Higher than there: a client that
+/// completes names sends one command per table.
+const MAX_COMMANDS: usize = 500;
+/// Statement text kept in the event.
+const MAX_QUERY_LEN: usize = 4096;
 /// The capability flags advertised without TLS (CLIENT_SSL clear).
 const SERVER_CAPABILITIES: u32 = 0x0200_f7ff;
 
@@ -46,7 +54,8 @@ pub async fn handle_connection(
     let timeout = bounds.read_timeout;
 
     // Send MySQL greeting packet
-    let greeting = build_greeting(starttls.is_some());
+    let connection_id: u32 = (rand::random::<u32>() % 50_000) + 1000;
+    let greeting = build_greeting(starttls.is_some(), connection_id);
     if write_flush(&mut stream, &greeting).await.is_err() {
         return;
     }
@@ -89,8 +98,214 @@ pub async fn handle_connection(
         ))
         .await;
 
-    let ok_packet = build_ok_packet(ok_seq);
-    let _ = write_flush(&mut stream, &ok_packet).await;
+    let mut session = Session::new(source_ip, &username, connection_id);
+    let first = match requested_database(&response) {
+        Some(name) => session.use_database(&name),
+        None => Answer::Ok { affected: 0 },
+    };
+    if write_flush(&mut stream, &encode(ok_seq, &first))
+        .await
+        .is_err()
+        || matches!(first, Answer::Error { .. })
+    {
+        return;
+    }
+
+    // The command phase. Closing after the login's OK, as this handler used to, ended the session
+    // before the client could say what it came for.
+    let mut read: u64 = 0;
+    for _ in 0..MAX_COMMANDS {
+        let Some(command) = read_mysql_packet(&mut stream, bounds.idle_timeout).await else {
+            return;
+        };
+        read += 4 + command.len() as u64;
+        if read >= bounds.max_captured_bytes {
+            return;
+        }
+        let Some((&code, body)) = command.split_first() else {
+            return;
+        };
+        let text = String::from_utf8_lossy(body);
+        let reply = match code {
+            COM_QUIT => return,
+            COM_INIT_DB => encode(1, &session.use_database(&text)),
+            COM_QUERY => {
+                let _ = emitter
+                    .append(&with_tls(
+                        query_event(source_ip, wan_ip, &text, session_id),
+                        tls,
+                    ))
+                    .await;
+                encode(1, &session.run(&text))
+            }
+            COM_FIELD_LIST => {
+                let table = extract_nul_string(body);
+                encode_field_list(&table, &session.columns(&table))
+            }
+            COM_PING | COM_RESET_CONNECTION => encode(1, &Answer::Ok { affected: 0 }),
+            COM_STATISTICS => wrap_packet(
+                1,
+                b"Uptime: 1893204  Threads: 2  Questions: 88120  Slow queries: 0  Opens: 148  Flush tables: 1  Open tables: 141  Queries per second avg: 0.046",
+            ),
+            // Prepared statements among them: a client that uses them falls back or reports it.
+            _ => encode(
+                1,
+                &Answer::Error {
+                    code: 1047,
+                    state: "08S01",
+                    text: "Unknown command".to_string(),
+                },
+            ),
+        };
+        if write_flush(&mut stream, &reply).await.is_err() {
+            return;
+        }
+    }
+}
+
+const COM_QUIT: u8 = 0x01;
+const COM_INIT_DB: u8 = 0x02;
+const COM_QUERY: u8 = 0x03;
+const COM_FIELD_LIST: u8 = 0x04;
+const COM_STATISTICS: u8 = 0x09;
+const COM_PING: u8 = 0x0e;
+const COM_RESET_CONNECTION: u8 = 0x1f;
+
+/// The database a HandshakeResponse41 asks for: after the username's NUL, a length byte and that
+/// much auth data.
+fn requested_database(response: &[u8]) -> Option<String> {
+    let caps = u32::from_le_bytes(response.get(..4)?.try_into().ok()?);
+    if caps & CLIENT_CONNECT_WITH_DB == 0 {
+        return None;
+    }
+    let after_name = 32 + response.get(32..)?.iter().position(|&b| b == 0)? + 1;
+    let auth = usize::from(*response.get(after_name)?);
+    let name = extract_nul_string(response.get(after_name + 1 + auth..)?);
+    (!name.is_empty()).then_some(name)
+}
+
+/// The packets of one answer, the first numbered `seq`.
+fn encode(seq: u8, answer: &Answer) -> Vec<u8> {
+    match answer {
+        Answer::Ok { affected } => {
+            let mut payload = vec![0x00];
+            put_length(&mut payload, *affected);
+            // No insert id, autocommit status, no warnings.
+            payload.extend_from_slice(&[0x00, 0x02, 0x00, 0x00, 0x00]);
+            wrap_packet(seq, &payload)
+        }
+        Answer::Error { code, state, text } => {
+            let mut payload = vec![0xff];
+            payload.extend_from_slice(&code.to_le_bytes());
+            payload.push(b'#');
+            payload.extend_from_slice(state.as_bytes());
+            payload.extend_from_slice(text.as_bytes());
+            wrap_packet(seq, &payload)
+        }
+        Answer::Rows { columns, rows } => {
+            let mut seq = seq;
+            let mut out = Vec::new();
+            let mut send = |payload: &[u8]| {
+                out.extend_from_slice(&wrap_packet(seq, payload));
+                seq = seq.wrapping_add(1);
+            };
+            let mut count = Vec::new();
+            put_length(&mut count, columns.len() as u64);
+            send(&count);
+            for (i, name) in columns.iter().enumerate() {
+                // A column of whole numbers is sent as one, or a client quotes the values.
+                let mut cells = rows.iter().filter_map(|r| r[i].as_deref()).peekable();
+                let number = cells.peek().is_some() && cells.all(|v| v.parse::<i64>().is_ok());
+                let kind = if number { LONGLONG } else { VAR_STRING };
+                send(&column_definition("", name, kind));
+            }
+            send(&EOF);
+            for row in rows {
+                let mut payload = Vec::new();
+                for cell in row {
+                    match cell {
+                        Some(v) => put_string(&mut payload, v),
+                        None => payload.push(0xfb),
+                    }
+                }
+                send(&payload);
+            }
+            send(&EOF);
+            out
+        }
+    }
+}
+
+/// The answer to COM_FIELD_LIST: definitions alone, each with a default value (NULL).
+fn encode_field_list(table: &str, columns: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut seq = 1u8;
+    for name in columns {
+        let mut payload = column_definition(table, name, VAR_STRING);
+        payload.push(0xfb);
+        out.extend_from_slice(&wrap_packet(seq, &payload));
+        seq = seq.wrapping_add(1);
+    }
+    out.extend_from_slice(&wrap_packet(seq, &EOF));
+    out
+}
+
+/// End of a list: no warnings, autocommit status.
+const EOF: [u8; 5] = [0xfe, 0x00, 0x00, 0x02, 0x00];
+
+const LONGLONG: u8 = 0x08;
+const VAR_STRING: u8 = 0xfd;
+
+fn column_definition(table: &str, name: &str, kind: u8) -> Vec<u8> {
+    let mut p = Vec::new();
+    for part in ["def", "", table, table, name, name] {
+        put_string(&mut p, part);
+    }
+    p.push(0x0c);
+    // utf8_general_ci for text, binary for numbers.
+    let charset: u16 = if kind == LONGLONG { 0x3f } else { 0x21 };
+    p.extend_from_slice(&charset.to_le_bytes());
+    p.extend_from_slice(&1024u32.to_le_bytes()); // widest value
+    p.push(kind);
+    p.extend_from_slice(&[0, 0, 0, 0, 0]); // flags, decimals, filler
+    p
+}
+
+/// A length-encoded integer.
+fn put_length(out: &mut Vec<u8>, n: u64) {
+    match n {
+        0..=250 => out.push(n as u8),
+        251..=0xffff => {
+            out.push(0xfc);
+            out.extend_from_slice(&(n as u16).to_le_bytes());
+        }
+        _ => {
+            out.push(0xfe);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+    }
+}
+
+fn put_string(out: &mut Vec<u8>, s: &str) {
+    put_length(out, s.len() as u64);
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn query_event(
+    source_ip: IpAddr,
+    wan_ip: Option<IpAddr>,
+    sql: &str,
+    session_id: Uuid,
+) -> SensorEvent {
+    SensorEvent {
+        signal_type: SIGNAL_HONEYPOT_COMMAND_EXEC.to_string(),
+        authenticated: true,
+        metadata: serde_json::json!({
+            "protocol_label": PROTOCOL_LABEL,
+            "command": sanitize_value(sql, MAX_QUERY_LEN),
+        }),
+        ..connection_event(source_ip, wan_ip, session_id)
+    }
 }
 
 /// An SSLRequest is the 32-byte prefix of a HandshakeResponse41 (caps, max packet, charset,
@@ -100,22 +315,22 @@ fn is_ssl_request(payload: &[u8]) -> bool {
         && u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) & CLIENT_SSL != 0
 }
 
-fn build_greeting(tls: bool) -> Vec<u8> {
+fn build_greeting(tls: bool, conn_id: u32) -> Vec<u8> {
     let caps = if tls {
         SERVER_CAPABILITIES | CLIENT_SSL
     } else {
         SERVER_CAPABILITIES
     };
-    // Per-connection random thread id and scramble. A real MySQL server varies both on every
+    // Per-connection random scramble, beside the caller's random thread id. A real MySQL server varies both on every
     // connection; the old constants (id 1, an all-0x42 scramble) were a one-packet honeypot tell
     // and made the challenge-response replayable.
-    let conn_id: u32 = (rand::random::<u32>() % 50_000) + 1000;
     let scramble: [u8; 20] = rand::random();
 
     let mut payload = Vec::new();
     payload.push(0x0a); // protocol version 10
-    payload.extend_from_slice(b"5.7.42\0"); // server version (never embed the project name here - a
+    payload.extend_from_slice(VERSION.as_bytes()); // server version (never embed the project name here - a
     // banner that names the honeypot lets a scanner find every node by searching for it)
+    payload.push(0);
     payload.extend_from_slice(&conn_id.to_le_bytes()); // connection id
     payload.extend_from_slice(&scramble[..8]); // auth-plugin-data part 1
     payload.push(0x00); // filler
@@ -132,11 +347,6 @@ fn build_greeting(tls: bool) -> Vec<u8> {
     payload.extend_from_slice(b"mysql_native_password\0");
 
     wrap_packet(0, &payload)
-}
-
-fn build_ok_packet(seq: u8) -> Vec<u8> {
-    let payload = [0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00]; // OK, 0 affected, 0 insert_id, status, 0 warnings
-    wrap_packet(seq, &payload)
 }
 
 fn wrap_packet(seq: u8, payload: &[u8]) -> Vec<u8> {
@@ -227,7 +437,7 @@ mod tests {
 
     #[test]
     fn greeting_packet_has_valid_structure() {
-        let pkt = build_greeting(false);
+        let pkt = build_greeting(false, 1000);
         assert!(pkt.len() > 4);
         let payload_len = (pkt[0] as usize) | ((pkt[1] as usize) << 8) | ((pkt[2] as usize) << 16);
         assert_eq!(payload_len, pkt.len() - 4);
@@ -247,9 +457,9 @@ mod tests {
         // With the old constant thread id and all-0x42 scramble every greeting was byte-identical,
         // a one-packet honeypot tell and a replayable auth challenge. Two greetings must now differ.
         assert_ne!(
-            build_greeting(false),
-            build_greeting(false),
-            "greeting must vary per connection (random thread id + scramble)"
+            build_greeting(false, 1000),
+            build_greeting(false, 1000),
+            "greeting must vary per connection (random scramble)"
         );
     }
 
@@ -259,7 +469,7 @@ mod tests {
         // charset 1, status 2 -> caps high at 26..28.
         let caps_low = |pkt: &[u8]| u16::from_le_bytes([pkt[4 + 21], pkt[4 + 22]]);
         let caps_high = |pkt: &[u8]| u16::from_le_bytes([pkt[4 + 26], pkt[4 + 27]]);
-        let (on, off) = (build_greeting(true), build_greeting(false));
+        let (on, off) = (build_greeting(true, 1000), build_greeting(false, 1000));
         assert_ne!(caps_low(&on) & 0x0800, 0);
         assert_eq!(caps_low(&off) & 0x0800, 0);
         assert_eq!(caps_low(&on) & !0x0800, caps_low(&off));

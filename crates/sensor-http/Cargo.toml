@@ -15,6 +15,9 @@ tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "net", "i
 serde_json = "1.0.151"
 # Decodes a Basic credential so its username can be kept and its password dropped (redact.rs).
 base64 = "0.22.1"
+# The portal: signs its session cookies and decides which guesses get in (portal.rs).
+sha2 = "0.11.0"
+rand = { version = "0.10.2", features = ["std"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 tracing = "0.1.44"
 # In-path proxy mode (forward.rs): hyper's HTTP/1 server and client, the same versions the console uses.

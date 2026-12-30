@@ -50,16 +50,36 @@ pub enum Place {
     ShellHistory,
     /// `/root/.my.cnf` in the fake shell.
     MysqlConfig,
+    /// The portal's admin pages and the export they offer.
+    PortalAdmin,
+    /// The `settings` table behind the MySQL sensor.
+    Database,
+    /// The portal's settings in the Redis sensor.
+    RedisCache,
+    /// `/.git/config` on the web server.
+    WebGit,
 }
 
 impl Place {
-    const ALL: [Place; 3] = [Place::WebEnv, Place::ShellHistory, Place::MysqlConfig];
+    const ALL: [Place; 7] = [
+        Place::WebEnv,
+        Place::ShellHistory,
+        Place::MysqlConfig,
+        Place::PortalAdmin,
+        Place::Database,
+        Place::RedisCache,
+        Place::WebGit,
+    ];
 
     fn code(self) -> u8 {
         match self {
             Place::WebEnv => 1,
             Place::ShellHistory => 2,
             Place::MysqlConfig => 3,
+            Place::PortalAdmin => 4,
+            Place::Database => 5,
+            Place::RedisCache => 6,
+            Place::WebGit => 7,
         }
     }
 
@@ -69,6 +89,10 @@ impl Place {
             Place::WebEnv => "web-env",
             Place::ShellHistory => "shell-history",
             Place::MysqlConfig => "mysql-config",
+            Place::PortalAdmin => "portal-admin",
+            Place::Database => "database",
+            Place::RedisCache => "redis-cache",
+            Place::WebGit => "web-git",
         }
     }
 }

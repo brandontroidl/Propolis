@@ -102,6 +102,11 @@ pub fn redact_form(text: &str) -> Option<String> {
     changed.then_some(out)
 }
 
+/// A url-encoded form value as text.
+pub fn form_value(text: &str) -> String {
+    percent_decode(&text.replace('+', " "))
+}
+
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

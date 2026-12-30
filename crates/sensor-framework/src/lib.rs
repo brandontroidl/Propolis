@@ -16,6 +16,7 @@ pub mod command_flood;
 pub mod config;
 pub mod connection_tracker;
 pub mod coverage;
+pub mod decoy;
 pub mod elf_body;
 pub mod emit;
 pub mod env;

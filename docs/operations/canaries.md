@@ -29,12 +29,16 @@ reported in the sensor's log and leaves the canaries off
 | `/.env` on the HTTP sensor | the settings of a small PHP site, with one password for its database, Redis and mail | `web-env` |
 | `/root/.bash_history` in the SSH and telnet shell | a password on two old command lines; `history` shows the same lines | `shell-history` |
 | `/root/.my.cnf` in the same shell | a MySQL client login | `mysql-config` |
+| `/.git/config` on the HTTP sensor | a clone address with a login | `web-git` |
+| the portal's settings page and database export (HTTP, after signing in) | the mail password | `portal-admin` |
+| the `settings` table in MySQL | the mail password | `database` |
+| `portal_cache:settings` in Redis | the mail password | `redis-cache` |
 
 Every account is `deploy`, and every host named is this one, so trying the password brings the intruder
 back to a sensor. It opens nothing: the sensors accept any password. There are no cloud keys among them, because their use
 would be seen by the cloud provider and not by you.
 
-Without a key `/.env` is a 404 and the two files do not exist.
+Without a key `/.env` and `/.git` are a 404, the two files do not exist, and the mail password is blank.
 
 ## What is recorded
 

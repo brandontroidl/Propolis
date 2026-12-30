@@ -253,6 +253,13 @@ Formats were recorded on 2026-10-07 from a systemd-booted `ubuntu:22.04` referen
 cron 3.0pl1); what could not be recorded there (the reference ran on other hardware and could
 not send ICMP) is marked `[unverified]` where the code defines it.
 
+### The made-up business
+
+HTTP, MySQL and Redis show one small customer portal (`crates/sensor-framework/src/decoy.rs#tables`):
+12 users, one order a day, and a settings table. It is generated from the persona's hostname, so sites
+differ and a site stays the same across restarts. Mail addresses are under `.internal`, the password
+hashes match no password, and the only secrets are canaries.
+
 ### Fake shell (SSH, Telnet, ADB)
 
 `shell/mod.rs` presents interactive and one-shot shells shared by SSH, Telnet, and ADB
@@ -1178,8 +1185,20 @@ credential, then presents the fake shell.
 
 Impersonates **Ubuntu-packaged nginx 1.18.0** (conventional port 80).
 
-- **Behavior** (`handler.rs`): `SERVER_BANNER = "nginx/1.18.0 (Ubuntu)"`. Serves
-  `/` (nginx default welcome page) and `/robots.txt`, plus `/.env` when
+- **The portal** (`crates/sensor-http/src/portal.rs#respond`). `/` leads to the sign-in page of a
+  made-up customer portal, with admin pages behind it (orders, users, files, settings, a database
+  export) over [the same data](#the-made-up-business) as MySQL and Redis. It carries no real product's name or look.
+  A canary always signs in; any other password does for about one in eight combinations of source,
+  name and password, always the same ones, so a guessing run gets in and two random probes almost
+  never do (`crates/sensor-http/src/portal.rs#accepts`). An upload is acknowledged and only its
+  name remembered: a script requested from `/uploads` afterwards answers an empty 200, and its
+  commands arrive in the recorded query string. Nothing sent is stored or served back. What a
+  visitor did is one fixed label in `metadata.portal`: `login_refused`, `login_accepted`,
+  `admin_viewed`, `orders_viewed`, `users_viewed`, `settings_viewed`, `files_viewed`,
+  `export_downloaded`, `file_uploaded`, `uploaded_script_requested`, `upload_requested` or
+  `git_config_read`. It does not make the event `authenticated` and earns no score.
+- **Behavior** (`handler.rs`): `SERVER_BANNER = "nginx/1.18.0 (Ubuntu)"`. Beside the portal, serves
+  `/robots.txt`, plus `/.env`, `/.git/HEAD` and `/.git/config` when
   [canary credentials](../operations/canaries.md) are on; GET/HEAD only, other methods
   give an nginx 405 and unknown paths an nginx 404 (`crates/sensor-http/src/handler.rs#build_response`). Static 200s carry
   Last-Modified/ETag/Accept-Ranges and a regenerated `Date` header. Captures
@@ -1751,7 +1770,10 @@ Impersonates a **Redis 7.2.4 standalone master** (conventional port 6379).
   than acknowledged and dropped; the SET event is still recorded), GET (the
   value SET earlier this session, else nil; no event), SLAVEOF/REPLICAOF (OK +
   captured args), EVAL/SCRIPT (canned compile error + captured args, **never runs
-  Lua**), unknown → Redis-exact error. Caps: metadata string 255, value 1024, counted after
+  Lua**), KEYS, SCAN, DBSIZE, EXISTS, TYPE, TTL, SELECT and the like (answered, no event), SAVE, BGSAVE,
+  FLUSHALL, FLUSHDB, DEL and MODULE LOAD (recorded; only the session's own view changes,
+  `crates/sensor-redis/src/handler.rs#Session::handle_change`), GET of a key of
+  [the made-up portal's](#the-made-up-business) cache (recorded), unknown → Redis-exact error. Caps: metadata string 255, value 1024, counted after
   sanitizing (a payload behind padding that sanitization removes is still recorded,
   `crates/sensor-redis/src/handler.rs#ledger`); an inline line of more than 1024 arguments is a
   protocol error, as a multi-bulk array of more is.
@@ -1999,7 +2021,7 @@ per-protocol bind var is required.
 | Protocol | Impersonates (conventional port) | Capture behavior |
 |---|---|---|
 | **vnc** (`vnc.rs`) | RFB 3.8, VNC Auth type 2 (5900) | Sends a 16-byte random challenge, reads the DES response; the attempt is the signal (plaintext unrecoverable) → `honeypot_login_attempt` with no username and the client's RFB version as `client_version` (`crates/sensor-cred/src/vnc.rs#handle_connection`). |
-| **mysql** (`mysql.rs`) | MySQL 5.7.42 (3306) | Sends a greeting with per-connection random thread id + 20-byte scramble, parses the username from HandshakeResponse41, drops the password → login event (`crates/sensor-cred/src/mysql.rs#handle_connection`, `crates/sensor-cred/src/mysql.rs#build_greeting`). |
+| **mysql** (`mysql.rs`) | MySQL 5.7.42 (3306) | Sends a greeting with per-connection random thread id + 20-byte scramble, parses the username from HandshakeResponse41, drops the password → login event (`crates/sensor-cred/src/mysql.rs#handle_connection`, `crates/sensor-cred/src/mysql.rs#build_greeting`). Then answers queries over [the made-up portal database](#the-made-up-business), each recorded as a `honeypot_command_exec`: `SHOW`, simple `SELECT`s, `information_schema`, what `mysqldump` sends, and `DROP`/`CREATE`/`INSERT`, whose effect lasts for the connection. `INTO OUTFILE` and shared-library functions fail as on a stock server, and `SLEEP` never waits (`crates/sensor-cred/src/mysql_query.rs#Session::run`). At most 500 commands a session. |
 | **mssql** (`mssql.rs`) | SQL Server 2019 (15.0.16.57) TDS (1433) | PreLogin/Login7; parses the UTF-16LE username from Login7, sends LOGINACK (`crates/sensor-cred/src/mssql.rs#handle_connection`, `crates/sensor-cred/src/mssql.rs#parse_login7_username`, `crates/sensor-cred/src/mssql.rs#build_loginack`). |
 | **postgresql** (`postgresql.rs`) | PostgreSQL (5432) | StartupMessage (a GSSENCRequest is declined with `N`; an SSLRequest is declined with `N`, or accepted with `S` when TLS is configured, see below), parses the `user` param, sends AuthenticationMD5Password with a per-connection random salt, reads and discards the PasswordMessage → login event; then AuthenticationOk, a PostgreSQL 14 ParameterStatus set, BackendKeyData and ReadyForQuery, and a query loop: each simple query → `honeypot_command_exec` with the statement text, answered `ERROR 42501 permission denied` and ReadyForQuery, until Terminate, 200 statements, or the byte budget. Extended protocol: Parse records the SQL and answers ParseComplete; Bind, Describe (ParameterDescription then NoData for a statement, NoData for a portal) and Close get their completions; Execute is refused with 42501 and everything after it, a simple Query included, is discarded until Sync. |
 | **mongodb** (`mongodb.rs`) | MongoDB 7.0.14 (27017) | Answers isMaster/hello and buildInfo, over OP_MSG and, as 7.0 does, only the handshake over the legacy OP_QUERY (`crates/sensor-cred/src/mongodb.rs#SERVER_VERSION`); on saslStart/authenticate extracts the SCRAM `n=<user>` or BSON `user` → login event (`crates/sensor-cred/src/mongodb.rs#handle_connection`, `crates/sensor-cred/src/mongodb.rs#extract_scram_username`, `crates/sensor-cred/src/mongodb.rs#extract_bson_string`). |

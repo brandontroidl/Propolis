@@ -12,6 +12,7 @@ use sensor_framework::session_memory::{self, AccountRef};
 use sensor_framework::{ConnectionBounds, EventEmitter, Uuid, WanResolver};
 
 use crate::event::{MAX_BODY_CAPTURE, RequestFacts, connection_event, request_event};
+use crate::portal;
 use crate::proxy::TrustedProxies;
 
 const MAX_REQUEST_LINE_LEN: usize = 8192;
@@ -32,33 +33,6 @@ const SERVER_BANNER: &str = "nginx/1.18.0 (Ubuntu)";
 /// requests (a real file's mtime does not move) and the `ETag` mtime component agrees with it.
 const PAGE_LAST_MODIFIED: &str = "Tue, 16 Jan 2024 10:24:30 GMT";
 const PAGE_MTIME_EPOCH: u64 = 1_705_400_670; // == PAGE_LAST_MODIFIED, for the ETag mtime field
-
-/// The verbatim Ubuntu-packaged nginx default index (`index.nginx-debian.html`). The old page said
-/// "It works!" - Apache's phrase, not nginx's - which contradicted any nginx Server header.
-const RESPONSE_200_HTML: &str = "<!DOCTYPE html>
-<html>
-<head>
-<title>Welcome to nginx!</title>
-<style>
-html { color-scheme: light dark; }
-body { width: 35em; margin: 0 auto;
-font-family: Tahoma, Verdana, Arial, sans-serif; }
-</style>
-</head>
-<body>
-<h1>Welcome to nginx!</h1>
-<p>If you see this page, the nginx web server is successfully installed and
-working. Further configuration is required.</p>
-
-<p>For online documentation and support please refer to
-<a href=\"http://nginx.org/\">nginx.org</a>.<br/>
-Commercial support is available at
-<a href=\"http://nginx.com/\">nginx.com</a>.</p>
-
-<p><em>Thank you for using nginx.</em></p>
-</body>
-</html>
-";
 
 const RESPONSE_ROBOTS: &str = "User-agent: *\nDisallow: /\n";
 
@@ -177,7 +151,7 @@ pub async fn handle_connection<S>(
         let raw_path = request.path();
         let query = request.query();
         let head_text = String::from_utf8_lossy(&request.head);
-        let event = request_event(
+        let mut event = request_event(
             &RequestFacts {
                 method: &request.method(),
                 path: &raw_path,
@@ -209,11 +183,25 @@ pub async fn handle_connection<S>(
         } else if request.body_received < request.body_declared {
             None
         } else {
-            Some(build_response(
-                &request.method(),
-                &request.path(),
-                source_ip,
-            ))
+            let cookie = request.header("cookie");
+            let content_type = request.header("content-type");
+            let page = portal::respond(&portal::Visit {
+                method: &request.method(),
+                path: &request.path(),
+                cookie: cookie.as_deref(),
+                content_type: content_type.as_deref(),
+                body: &request.body,
+                source: source_ip,
+            });
+            Some(match page {
+                Some(page) => {
+                    if let Some(action) = page.action {
+                        event.metadata["portal"] = serde_json::Value::from(action);
+                    }
+                    page_response(&page, request.method() == "HEAD")
+                }
+                None => build_response(&request.method(), &request.path(), source_ip),
+            })
         };
         // The header block and the body are in the event now; they are not held while it is
         // written or the reply is sent.
@@ -241,7 +229,8 @@ fn http_date_now() -> String {
         .to_string()
 }
 
-/// Build the full response an Ubuntu nginx sends for `(method, path)`: GET/HEAD are served (a static
+/// Build the full response an Ubuntu nginx sends for a `(method, path)` the portal does not have
+/// ([`portal::respond`]): GET/HEAD are served (a static
 /// 200 carries Last-Modified/ETag/Accept-Ranges; HEAD omits the body), an unknown path is nginx's
 /// 404, and any other method is nginx's 405. Deferred as documented low-interaction limits, not
 /// folded in here: keep-alive, echoing/validating the request's HTTP version, conditional (If-*) and
@@ -263,7 +252,6 @@ fn build_response(method: &str, path: &str, reader: IpAddr) -> Vec<u8> {
         .filter(|_| path == "/.env")
         .map(|c| c.web_env(reader));
     let (content_type, body): (&str, &[u8]) = match path {
-        "/" => ("text/html", RESPONSE_200_HTML.as_bytes()),
         "/robots.txt" => ("text/plain", RESPONSE_ROBOTS.as_bytes()),
         "/.env" if env_file.is_some() => (
             "application/octet-stream",
@@ -291,6 +279,27 @@ fn build_response(method: &str, path: &str, reader: IpAddr) -> Vec<u8> {
         out.extend_from_slice(body);
     }
     out
+}
+
+/// A portal page as nginx passes an application's answer on: the application's headers, no
+/// static-file ones.
+fn page_response(page: &portal::Page, is_head: bool) -> Vec<u8> {
+    let mut out = format!(
+        "HTTP/1.1 {}\r\nServer: {SERVER_BANNER}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+         Connection: close\r\nDate: {}\r\n",
+        page.status,
+        page.content_type,
+        page.body.len(),
+        http_date_now(),
+    );
+    for (name, value) in &page.headers {
+        out.push_str(&format!("{name}: {value}\r\n"));
+    }
+    out.push_str("\r\n");
+    if !is_head {
+        out.push_str(&page.body);
+    }
+    out.into_bytes()
 }
 
 /// An nginx error response (400/404/405/413): the generated HTML page with Server/Date and no static-file

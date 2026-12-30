@@ -223,7 +223,7 @@ across commands, so the agreement is the property, not any single format:
   clock's time.
 - **Network.** One model behind `ip addr`, `ip route`, `hostname -I`, `ss`, `/proc/net/*` and
   `lshw -C network` (the MAC and address `ip link` shows). `ss` lists resolved's stub on
-  `127.0.0.53`, sshd, and the portal's nginx, MySQL and Redis, in iproute2 5.15's recorded layout.
+  `127.0.0.53`, sshd, and the portal's nginx, MySQL, PostgreSQL and Redis, in iproute2 5.15's recorded layout.
 - **Units.** A service is running exactly when its main process is a row of the table; whether
   it is enabled is the symlink under `/etc/systemd/system/*.wants` the filesystem holds, so
   `systemctl enable`/`disable` change what `is-enabled` and `ls` read. A unit file the session
@@ -255,25 +255,32 @@ not send ICMP) is marked `[unverified]` where the code defines it.
 
 ### The made-up business
 
-HTTP, MySQL and Redis show one small customer portal (`crates/sensor-framework/src/decoy.rs#tables`):
+HTTP, MySQL, PostgreSQL and Redis show one small customer portal (`crates/sensor-framework/src/decoy.rs#tables`):
 12 users, one order a day, and a settings table. It is generated from the persona's hostname, so sites
 differ and a site stays the same across restarts. Mail addresses are under `.internal`, the password
 hashes match no password, and the only secrets are canaries.
 
-Inside the SSH and telnet shell the same business runs on the host: nginx, php-fpm, MySQL and Redis are
-in the process table, the sockets, the units, the packages (at the versions the sensors' banners give)
+Inside the SSH and telnet shell the same business runs on the host: nginx, php-fpm, MySQL, PostgreSQL
+and Redis are in the process table, the sockets, the units, the packages (at the versions the sensors' banners give)
 and `/etc/passwd`. Their configuration is under `/etc`, and the site is in `/var/www/portal`
 (`crates/sensor-framework/src/portal_files.rs#FILES`), whose `.env` and `.git/config` are the ones the
 same address reads over HTTP. The shell shows them whichever sensors a site runs.
 
-`mysql`, `mysqldump` and `redis-cli` answer from the made-up data and connect nowhere; another host is
-unreachable (`crates/sensor-framework/src/shell/dbclient.rs#FakeShell::cmd_mysql`). At a terminal the
-first and last of them open their own prompt, and each line typed there is one `honeypot_command_exec`. A
-password typed at `Enter password:` is neither echoed nor kept: it is compared with the canaries and
+`mysql`, `mysqldump`, `psql` and `redis-cli` answer from the made-up data and connect nowhere; another
+host is unreachable (`crates/sensor-framework/src/shell/dbclient.rs#FakeShell::cmd_mysql`). At a terminal
+`mysql`, `psql` and `redis-cli` open their own prompt, and each line typed there is one `honeypot_command_exec`. A
+password typed at a client's prompt is neither echoed nor kept: it is compared with the canaries and
 dropped (`crates/sensor-framework/src/shell/dbclient.rs#FakeShell::take_password`).
 
-Known gaps: `/var/lib/mysql` holds no table files, the logs are empty, and what one client changes is
-gone when it exits.
+What one client changes, the next one started in the same shell finds changed; the sensors on the real
+ports, and other sessions, do not. MySQL's table files hold the rows as text, and the logs of nginx,
+MySQL, PostgreSQL and Redis run from the server's start in the process table up to now
+(`crates/sensor-framework/src/shell/portal_state.rs#FakeShell::portal_nodes`). The access log names only
+addresses of the persona's own network, since any public one would be somebody's.
+
+Known gaps: `pg_dump` works against the PostgreSQL port but is not a command in the shell, the access
+log does not show the intruder's own visits over HTTP, and `su postgres` changes the name `psql` uses
+but not what `id` prints.
 
 ### Fake shell (SSH, Telnet, ADB)
 
@@ -2038,7 +2045,7 @@ per-protocol bind var is required.
 | **vnc** (`vnc.rs`) | RFB 3.8, VNC Auth type 2 (5900) | Sends a 16-byte random challenge, reads the DES response; the attempt is the signal (plaintext unrecoverable) → `honeypot_login_attempt` with no username and the client's RFB version as `client_version` (`crates/sensor-cred/src/vnc.rs#handle_connection`). |
 | **mysql** (`mysql.rs`) | MySQL 5.7.42 (3306) | Sends a greeting with per-connection random thread id + 20-byte scramble, parses the username from HandshakeResponse41, drops the password → login event (`crates/sensor-cred/src/mysql.rs#handle_connection`, `crates/sensor-cred/src/mysql.rs#build_greeting`). Then answers queries over [the made-up portal database](#the-made-up-business), each recorded as a `honeypot_command_exec`: `SHOW`, simple `SELECT`s, `information_schema`, what `mysqldump` sends, and `DROP`/`CREATE`/`INSERT`, whose effect lasts for the connection. `INTO OUTFILE` and shared-library functions fail as on a stock server, and `SLEEP` never waits (`crates/sensor-framework/src/decoy_sql.rs#Session::run`). At most 500 commands a session. |
 | **mssql** (`mssql.rs`) | SQL Server 2019 (15.0.16.57) TDS (1433) | PreLogin/Login7; parses the UTF-16LE username from Login7, sends LOGINACK (`crates/sensor-cred/src/mssql.rs#handle_connection`, `crates/sensor-cred/src/mssql.rs#parse_login7_username`, `crates/sensor-cred/src/mssql.rs#build_loginack`). |
-| **postgresql** (`postgresql.rs`) | PostgreSQL (5432) | StartupMessage (a GSSENCRequest is declined with `N`; an SSLRequest is declined with `N`, or accepted with `S` when TLS is configured, see below), parses the `user` param, sends AuthenticationMD5Password with a per-connection random salt, reads and discards the PasswordMessage → login event; then AuthenticationOk, a PostgreSQL 14 ParameterStatus set, BackendKeyData and ReadyForQuery, and a query loop: each simple query → `honeypot_command_exec` with the statement text, answered `ERROR 42501 permission denied` and ReadyForQuery, until Terminate, 200 statements, or the byte budget. Extended protocol: Parse records the SQL and answers ParseComplete; Bind, Describe (ParameterDescription then NoData for a statement, NoData for a portal) and Close get their completions; Execute is refused with 42501 and everything after it, a simple Query included, is discarded until Sync. |
+| **postgresql** (`postgresql.rs`) | PostgreSQL (5432) | StartupMessage (a GSSENCRequest is declined with `N`; an SSLRequest is declined with `N`, or accepted with `S` when TLS is configured, see below), parses the `user` param, sends AuthenticationMD5Password with a per-connection random salt, reads and discards the PasswordMessage → login event; then AuthenticationOk, a PostgreSQL 14 ParameterStatus set, BackendKeyData and ReadyForQuery, and a query loop over [the made-up portal database](#the-made-up-business). Each statement, simple or prepared (recorded from Parse), is a `honeypot_command_exec` and is answered by a small SQL reader with PostgreSQL's own errors (`crates/sensor-framework/src/decoy_pg.rs#Session::run`): the usual `SELECT`s, the catalogs that `psql` and `pg_dump` read, transactions, cursors, `COPY`, and `CREATE`/`INSERT`/`UPDATE`/`DELETE`/`DROP`, whose effect lasts for the connection. `COPY ... FROM PROGRAM` succeeds and never runs anything: a few probes (`id`, `whoami`, `uname -m`) get an answer and every other program prints nothing. `pg_read_file` reads the fake filesystem with the `postgres` account's permissions, a function in C fails for its missing library, and `pg_sleep` never waits. Any role may log in and is a superuser, and any database a client names is there, empty. A session ends at 200 messages or its byte budget; one message's work, results and nesting are bounded |
 | **mongodb** (`mongodb.rs`) | MongoDB 7.0.14 (27017) | Answers isMaster/hello and buildInfo, over OP_MSG and, as 7.0 does, only the handshake over the legacy OP_QUERY (`crates/sensor-cred/src/mongodb.rs#SERVER_VERSION`); on saslStart/authenticate extracts the SCRAM `n=<user>` or BSON `user` → login event (`crates/sensor-cred/src/mongodb.rs#handle_connection`, `crates/sensor-cred/src/mongodb.rs#extract_scram_username`, `crates/sensor-cred/src/mongodb.rs#extract_bson_string`). |
 
 - Every cred protocol emits `honeypot_connection` + `honeypot_login_attempt`

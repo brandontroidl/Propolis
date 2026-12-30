@@ -549,13 +549,15 @@ fn ubuntu_ss_and_the_proc_files_show_the_sockets_of_the_process_table() {
          tcp   LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*          \n\
          tcp   LISTEN 0      128          0.0.0.0:22        0.0.0.0:*          \n\
          tcp   LISTEN 0      511          0.0.0.0:80        0.0.0.0:*          \n\
+         tcp   LISTEN 0      244          0.0.0.0:5432      0.0.0.0:*          \n\
          tcp   LISTEN 0      511          0.0.0.0:6379      0.0.0.0:*          \n\
          tcp   LISTEN 0      128             [::]:22           [::]:*          \n\
          tcp   LISTEN 0      511             [::]:80           [::]:*          \n\
+         tcp   LISTEN 0      244             [::]:5432         [::]:*          \n\
          tcp   LISTEN 0      511             [::]:6379         [::]:*          \n\
          tcp   LISTEN 0      80              [::]:3306         [::]:*          \n"
     );
-    assert_eq!(out(&mut sh, "ss -tuln | wc -l"), "10\n");
+    assert_eq!(out(&mut sh, "ss -tuln | wc -l"), "12\n");
     // One protocol: no Netid column.
     assert_eq!(
         out(&mut sh, "ss -tln").lines().next(),
@@ -565,8 +567,8 @@ fn ubuntu_ss_and_the_proc_files_show_the_sockets_of_the_process_table() {
     let resolved = daemon_pid(&mut sh, "systemd-resolve");
     let full = out(&mut sh, "ss -tulpn");
     let lines: Vec<&str> = full.lines().collect();
-    assert_eq!(lines.len(), 10, "{full}");
-    for line in [lines[3], lines[6]] {
+    assert_eq!(lines.len(), 12, "{full}");
+    for line in [lines[3], lines[7]] {
         assert!(
             line.contains(&format!(" users:((\"sshd\",pid={pid},fd=")),
             "{line}: ps says sshd is {pid}"
@@ -591,10 +593,10 @@ fn ubuntu_ss_and_the_proc_files_show_the_sockets_of_the_process_table() {
     // Only bound and listening sockets exist: a bare `ss` lists none, and `-4` drops the v6 one.
     assert_eq!(out(&mut sh, "ss").lines().count(), 1);
     assert_eq!(out(&mut sh, "ss -ul").lines().count(), 2);
-    assert_eq!(out(&mut sh, "ss -4tln").lines().count(), 5);
+    assert_eq!(out(&mut sh, "ss -4tln").lines().count(), 6);
     assert_eq!(
         out(&mut sh, "ss -H -tln").lines().count(),
-        8,
+        10,
         "-H drops the header"
     );
     // /proc/net/tcp and tcp6 carry the same sockets, inode for inode.
@@ -604,8 +606,8 @@ fn ubuntu_ss_and_the_proc_files_show_the_sockets_of_the_process_table() {
         .skip(1)
         .map(|l| l.split_whitespace().collect())
         .collect();
-    assert_eq!(rows.len(), 4);
-    assert_eq!(rows[3][7], "114", "uid of redis");
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[4][7], "114", "uid of redis");
     assert_eq!(rows[0][1], "3500007F:0035", "127.0.0.53 port 53");
     assert_eq!(rows[1][1], "00000000:0016", "port 22");
     assert_eq!(rows[1][3], "0A", "LISTEN");
@@ -613,7 +615,7 @@ fn ubuntu_ss_and_the_proc_files_show_the_sockets_of_the_process_table() {
     let row6: Vec<&str> = tcp6.lines().nth(1).unwrap().split_whitespace().collect();
     assert_eq!(row6[1], format!("{}:0016", "0".repeat(32)));
     assert_ne!(rows[1][9], row6[9], "two sockets, two inodes");
-    assert_eq!(tcp6.lines().count(), 5);
+    assert_eq!(tcp6.lines().count(), 6);
     // The one UDP socket is resolved's stub, owned by its account.
     let udp = out(&mut sh, "cat /proc/net/udp");
     assert_eq!(udp.lines().count(), 2, "{udp}");
@@ -628,8 +630,8 @@ fn over_telnet_the_listener_is_telnetd_on_23() {
     let mut sh = telnet();
     let pid = daemon_pid(&mut sh, "telnetd");
     let full = out(&mut sh, "ss -tlnp");
-    // The header, resolved's stub, telnetd and the portal's five.
-    assert_eq!(full.lines().count(), 8, "{full}");
+    // The header, resolved's stub, telnetd and the portal's seven.
+    assert_eq!(full.lines().count(), 10, "{full}");
     assert!(full.contains("0.0.0.0:23"), "{full}");
     assert!(
         full.contains(&format!("users:((\"telnetd\",pid={pid},fd=")),

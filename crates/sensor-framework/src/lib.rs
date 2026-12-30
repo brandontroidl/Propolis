@@ -17,6 +17,7 @@ pub mod config;
 pub mod connection_tracker;
 pub mod coverage;
 pub mod decoy;
+pub mod decoy_pg;
 pub mod decoy_sql;
 pub mod elf_body;
 pub mod emit;

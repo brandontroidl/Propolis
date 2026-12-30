@@ -194,7 +194,7 @@ async fn pg_read<S: AsyncRead + Unpin>(conn: &mut S) -> (u8, Vec<u8>) {
     (head[0], read_exact(conn, len - 4).await)
 }
 
-/// Startup, md5 password, then one simple query refused with 42501.
+/// Startup, md5 password, then one simple query, answered.
 async fn pg_login_and_query<S: AsyncRead + AsyncWrite + Unpin>(conn: &mut S, user: &str) {
     send(conn, &pg_startup(user)).await;
     let (kind, body) = pg_read(conn).await;
@@ -211,10 +211,9 @@ async fn pg_login_and_query<S: AsyncRead + AsyncWrite + Unpin>(conn: &mut S, use
         }
     }
     send(conn, &pg_message(b'Q', b"SELECT 1\0")).await;
-    let (kind, body) = pg_read(conn).await;
-    assert_eq!(kind, b'E');
-    assert!(String::from_utf8_lossy(&body).contains("42501"));
-    assert_eq!(pg_read(conn).await.0, b'Z');
+    for kind in b"TDCZ" {
+        assert_eq!(pg_read(conn).await.0, *kind);
+    }
 }
 
 #[tokio::test]

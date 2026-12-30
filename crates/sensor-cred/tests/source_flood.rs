@@ -340,8 +340,7 @@ async fn postgresql_queries_are_held_to_the_command_event_budget() {
         q.extend_from_slice(sql);
         for _ in 0..QUERIES_PER_SESSION {
             conn.write_all(&q).await.unwrap();
-            assert_eq!(read_msg(&mut conn).await, b'E');
-            assert_eq!(read_msg(&mut conn).await, b'Z');
+            while read_msg(&mut conn).await != b'Z' {}
         }
     }
     srv.flush.flush().await;

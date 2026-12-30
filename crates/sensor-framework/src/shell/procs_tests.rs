@@ -481,7 +481,8 @@ fn every_row_has_the_six_nodes_and_they_agree_with_ps() {
             assert_eq!(cmdline, "", "pid {pid}");
         } else {
             assert_eq!(
-                cmdline.trim_end_matches('\0').replace('\0', " "),
+                // PostgreSQL's workers end their title with a space.
+                cmdline.trim_end_matches('\0').replace('\0', " ").trim_end(),
                 fields[3..].join(" "),
                 "pid {pid}"
             );

@@ -211,6 +211,7 @@ pub enum HandlerId {
     Mysql,
     Mysqldump,
     RedisCli,
+    Psql,
     PortalServer,
     /// `who` and `w`: the session's own login, from the process table.
     Who,

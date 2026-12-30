@@ -341,6 +341,7 @@ libperl5.34|5.34.0-3ubuntu1.9|amd64|jammy-updates,jammy-security,now|a|optional|
 libpolkit-agent-1-0|0.105-33ubuntu0.2|amd64|jammy-updates,jammy-security,now|a|optional|libs|80|same|policykit-1|PolicyKit Authentication Agent API
 libpolkit-gobject-1-0|0.105-33ubuntu0.2|amd64|jammy-updates,jammy-security,now|a|optional|libs|158|same|policykit-1|PolicyKit Authorization API
 libpopt0|1.18-3build1|amd64|jammy,now|a|optional|libs|120|same|popt|lib for parsing cmdline parameters
+libpq5|14.13-0ubuntu0.22.04.1|amd64|jammy-updates,jammy-security,now|a|optional|libs|476|same|postgresql-14|PostgreSQL C client library
 libprocps8|2:3.3.17-6ubuntu2.1|amd64|jammy-updates,jammy-security,now|m|required|libs|131|same|procps|library for accessing process information from /proc
 libpsl5|0.21.0-1.2build2|amd64|jammy,now|a|optional|libs|95|same|libpsl|Library for Public Suffix List (shared libraries)
 libpython3-stdlib|3.10.6-1~22.04.1|amd64|jammy-updates,now|a|optional|python|39|same|python3-defaults|interactive high-level object-oriented language (default python3 version)
@@ -449,6 +450,11 @@ pkexec|0.105-33ubuntu0.2|amd64|jammy-updates,jammy-security,now|a|optional|admin
 policykit-1|0.105-33ubuntu0.2|amd64|jammy-updates,jammy-security,now|m|optional|oldlibs|29|foreign|policykit-1|transitional package for polkitd and pkexec
 polkitd|0.105-33ubuntu0.2|amd64|jammy-updates,jammy-security,now|a|optional|admin|524|foreign|policykit-1|framework for managing administrative policies and privileges
 pollinate|4.33-3ubuntu2.3|all|jammy-updates,jammy-security,now|a|optional|admin|57|no|pollinate|seed the pseudo random number generator
+postgresql|14+238|all|jammy,now|m|optional|database|71|no|postgresql-common (238)|object-relational SQL database (supported version)
+postgresql-14|14.13-0ubuntu0.22.04.1|amd64|jammy-updates,jammy-security,now|a|optional|database|47496|no||The World's Most Advanced Open Source Relational Database
+postgresql-client-14|14.13-0ubuntu0.22.04.1|amd64|jammy-updates,jammy-security,now|a|optional|database|3742|no|postgresql-14|front-end programs for PostgreSQL 14
+postgresql-client-common|238|all|jammy,now|a|optional|database|136|foreign|postgresql-common|manager for multiple PostgreSQL client versions
+postgresql-common|238|all|jammy,now|a|optional|database|620|foreign||PostgreSQL database-cluster manager
 procps|2:3.3.17-6ubuntu2.1|amd64|jammy-updates,jammy-security,now|m|required|admin|1388|foreign|procps|/proc file system utilities
 psmisc|23.4-2build3|amd64|jammy,now|m|optional|admin|452|foreign|psmisc|utilities that use the proc file system
 python-apt-common|2.4.0ubuntu4.1|all|jammy-updates,jammy-security,now|a|optional|python|188|foreign|python-apt|Python interface to libapt-pkg (locales)
@@ -511,6 +517,7 @@ snapd|2.76.3+ubuntu22.04.1|amd64|jammy-updates,jammy-security,now|m|optional|dev
 software-properties-common|0.99.22.9|all|jammy-updates,now|a|optional|admin|220|no|software-properties|manage the repositories that you install software from (common)
 sosreport|4.11.2-0ubuntu0~22.04.1|amd64|jammy-updates,now|a|optional|admin|2391|no|sosreport|Set of tools to gather troubleshooting data from a system
 squashfs-tools|1:4.5-3build1|amd64|jammy,now|a|optional|kernel|414|no|squashfs-tools|Tool to create and append to squashfs filesystems
+ssl-cert|1.1.2|all|jammy,now|a|optional|utils|63|foreign||simple debconf wrapper for OpenSSL
 sudo|1.9.9-1ubuntu2.7|amd64|jammy-security,now|m|optional|admin|2508|no|sudo|Provide limited super user privileges to specific users
 systemd|249.11-0ubuntu3.22|amd64|jammy-updates,jammy-security,now|m|important|admin|16308|foreign|systemd|system and service manager
 systemd-sysv|249.11-0ubuntu3.22|amd64|jammy-updates,jammy-security,now|m|important|admin|199|foreign|systemd|system and service manager - SysV links

@@ -328,6 +328,15 @@ impl Blob {
         }
     }
 
+    /// `parts` one after the other; at most 64 of them.
+    pub fn join(parts: impl IntoIterator<Item = Self>) -> Self {
+        let pieces: Vec<Piece> = parts.into_iter().flat_map(|p| p.pieces).take(64).collect();
+        Self {
+            len: pieces.iter().map(Piece::len).fold(0, u64::saturating_add),
+            pieces,
+        }
+    }
+
     /// A whole file that is `image`, stored in O(1).
     pub fn elf(image: ElfImage) -> Self {
         Self {
@@ -2756,7 +2765,7 @@ mod tests {
 /dev/mqueue:
 /dev/pts: 0 ptmx
 /dev/shm:
-/etc: alternatives default group gshadow hostname hosts mtab mysql netplan nginx os-release passwd php redis resolv.conf shadow systemd
+/etc: alternatives default group gshadow hostname hosts mtab mysql netplan nginx os-release passwd php postgresql redis resolv.conf shadow systemd
 /etc/systemd: system user
 /etc/systemd/system: getty.target.wants graphical.target.wants multi-user.target.wants redis.service sshd.service sysinit.target.wants syslog.service
 /etc/systemd/system/sysinit.target.wants: apparmor.service blk-availability.service keyboard-setup.service lvm2-monitor.service multipathd.service systemd-timesyncd.service

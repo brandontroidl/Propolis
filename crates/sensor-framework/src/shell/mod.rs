@@ -97,6 +97,7 @@ mod netinfo;
 mod parse;
 mod pathtools;
 mod pkg;
+mod portal_state;
 mod printf;
 mod procs;
 mod read;
@@ -448,6 +449,8 @@ pub struct FakeShell {
     clock: Clock,
     /// The database client whose prompt the terminal is at, in the shell's place.
     client: Option<Box<dbclient::Client>>,
+    servers: Box<dbclient::Servers>,
+    live_files: Box<portal_state::LiveFiles>,
     /// What the engine decided for the current input line; reset at the top of `handle_input`.
     trace: LineTrace,
     /// Commands open at this moment, outermost first. A re-entrant dispatch pushes; closing pops
@@ -731,6 +734,8 @@ impl FakeShell {
             busybox_depth: 0,
             props: std::collections::BTreeMap::new(),
             client: None,
+            servers: Box::default(),
+            live_files: Box::default(),
             session_started: chrono::Utc::now(),
             held: None,
             tty_input: context != ShellContext::ExecC,
@@ -804,6 +809,8 @@ impl FakeShell {
                 busybox_depth: self.busybox_depth,
                 props: self.props.clone(),
                 client: self.client.clone(),
+                servers: self.servers.clone(),
+                live_files: self.live_files.clone(),
                 session_started: self.session_started,
                 held: self.held.clone(),
                 tty_input: self.tty_input,
@@ -905,7 +912,7 @@ impl FakeShell {
     /// incomplete the continuation prompt (PS2) stands in for it.
     pub fn prompt(&self) -> String {
         if let Some(prompt) = self.client_prompt() {
-            return prompt.to_string();
+            return prompt;
         }
         // A shell writes its prompt to standard error; after `exec 2>/dev/null` there is none.
         if !self.state().fds.stderr_is_terminal() {
@@ -1853,7 +1860,19 @@ impl FakeShell {
 
     /// Already root on this box, so `su` (and `su -`, `su root`) opens another bash
     /// silently. It is still a real nested level: one `exit` returns to the caller.
-    fn builtin_su(&mut self, _parts: &[&str]) -> CommandResult {
+    fn builtin_su(&mut self, parts: &[&str]) -> CommandResult {
+        let mut words = parts.iter().skip(1).copied();
+        let mut command = None;
+        while let Some(word) = words.next() {
+            match word {
+                "-c" | "--command" => command = words.next(),
+                _ if word.starts_with('-') => {}
+                account => self.servers.account = Some(account.to_string()),
+            }
+        }
+        if let Some(command) = command {
+            return self.dispatch(&["sh", "-c", command]);
+        }
         let level = match self.active_level() {
             ShellLevel::AndroidMksh => ShellLevel::AndroidMksh,
             _ => ShellLevel::Bash { login: false },

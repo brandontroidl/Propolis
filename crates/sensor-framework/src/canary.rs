@@ -58,10 +58,12 @@ pub enum Place {
     RedisCache,
     /// `/.git/config` on the web server.
     WebGit,
+    /// The `settings` table in PostgreSQL.
+    Postgres,
 }
 
 impl Place {
-    const ALL: [Place; 7] = [
+    const ALL: [Place; 8] = [
         Place::WebEnv,
         Place::ShellHistory,
         Place::MysqlConfig,
@@ -69,6 +71,7 @@ impl Place {
         Place::Database,
         Place::RedisCache,
         Place::WebGit,
+        Place::Postgres,
     ];
 
     fn code(self) -> u8 {
@@ -80,6 +83,7 @@ impl Place {
             Place::Database => 5,
             Place::RedisCache => 6,
             Place::WebGit => 7,
+            Place::Postgres => 8,
         }
     }
 
@@ -93,6 +97,7 @@ impl Place {
             Place::Database => "database",
             Place::RedisCache => "redis-cache",
             Place::WebGit => "web-git",
+            Place::Postgres => "postgres",
         }
     }
 }

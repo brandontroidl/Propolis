@@ -32,6 +32,7 @@ reported in the sensor's log and leaves the canaries off
 | `/.git/config` on the HTTP sensor, and `/var/www/portal/.git/config` in the shell | a clone address with a login | `web-git` |
 | the portal's settings page and database export (HTTP, after signing in) | the mail password | `portal-admin` |
 | the `settings` table in MySQL, and in the shell's `mysql` and `mysqldump` | the mail password | `database` |
+| the `settings` table in PostgreSQL, and in the shell's `psql` | the mail password | `postgres` |
 | `portal_cache:settings` in Redis, and in the shell's `redis-cli` | the mail password | `redis-cache` |
 
 Every account is `deploy`, and every host named is this one, so trying the password brings the intruder

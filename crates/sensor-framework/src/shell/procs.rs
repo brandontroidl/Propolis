@@ -326,6 +326,9 @@ impl FakeShell {
         // `/proc/net` joins the process nodes in the same set: `set_generated` replaces the
         // whole set, so it has to be handed everything at once.
         nodes.extend(self.net_nodes(table.boot.timestamp()));
+        if !table.android {
+            nodes.extend(self.portal_nodes(table.boot, table.now));
+        }
         self.fs.set_generated(nodes);
         self.refresh_clock_nodes();
     }
@@ -807,6 +810,22 @@ const UBUNTU_DAEMONS: &[Daemon] = &[
         "s",
     ),
     daemon(
+        702,
+        ("postgres", etc::POSTGRES.0),
+        "postgres",
+        &[
+            "/usr/lib/postgresql/14/bin/postgres",
+            "-D",
+            "/var/lib/postgresql/14/main",
+            "-c",
+            "config_file=/etc/postgresql/14/main/postgresql.conf",
+        ],
+        "/usr/lib/postgresql/14/bin/postgres",
+        1704,
+        (218_068, 29_924, 6),
+        "s",
+    ),
+    daemon(
         705,
         ("redis", etc::REDIS.0),
         "redis-server",
@@ -844,6 +863,84 @@ const UBUNTU_DAEMONS: &[Daemon] = &[
 
 /// The portal's worker processes, each with its parent.
 const PORTAL_WORKERS: &[(u32, Daemon)] = &[
+    (
+        702,
+        daemon(
+            703,
+            ("postgres", etc::POSTGRES.0),
+            "postgres",
+            &["postgres: 14/main: checkpointer "],
+            "/usr/lib/postgresql/14/bin/postgres",
+            1706,
+            (218_172, 8_312, 1),
+            "s",
+        ),
+    ),
+    (
+        702,
+        daemon(
+            704,
+            ("postgres", etc::POSTGRES.0),
+            "postgres",
+            &["postgres: 14/main: background writer "],
+            "/usr/lib/postgresql/14/bin/postgres",
+            1706,
+            (218_172, 7_208, 4),
+            "s",
+        ),
+    ),
+    (
+        702,
+        daemon(
+            706,
+            ("postgres", etc::POSTGRES.0),
+            "postgres",
+            &["postgres: 14/main: walwriter "],
+            "/usr/lib/postgresql/14/bin/postgres",
+            1709,
+            (218_172, 10_364, 4),
+            "s",
+        ),
+    ),
+    (
+        702,
+        daemon(
+            707,
+            ("postgres", etc::POSTGRES.0),
+            "postgres",
+            &["postgres: 14/main: autovacuum launcher "],
+            "/usr/lib/postgresql/14/bin/postgres",
+            1709,
+            (218_172, 8_760, 3),
+            "s",
+        ),
+    ),
+    (
+        702,
+        daemon(
+            708,
+            ("postgres", etc::POSTGRES.0),
+            "postgres",
+            &["postgres: 14/main: stats collector "],
+            "/usr/lib/postgresql/14/bin/postgres",
+            1710,
+            (218_172, 5_388, 2),
+            "s",
+        ),
+    ),
+    (
+        702,
+        daemon(
+            711,
+            ("postgres", etc::POSTGRES.0),
+            "postgres",
+            &["postgres: 14/main: logical replication launcher "],
+            "/usr/lib/postgresql/14/bin/postgres",
+            1711,
+            (218_172, 7_012, 0),
+            "s",
+        ),
+    ),
     (
         709,
         daemon(
@@ -1264,7 +1361,7 @@ fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<Stri
     } else {
         // The images behind the daemons' `exe` links. Sizes [unverified]: plausible for jammy's
         // packages, not recorded (sshd's recorded image is in the binaries table and wins).
-        let binaries: [(&'static str, u64); 23] = [
+        let binaries: [(&'static str, u64); 24] = [
             ("/usr/lib/systemd/systemd", 1_841_488),
             ("/usr/sbin/sshd", 1_070_560),
             ("/usr/sbin/cron", 56_048),
@@ -1288,6 +1385,7 @@ fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<Stri
             ("/usr/bin/redis-server", 5_310_240),
             ("/usr/sbin/nginx", 1_242_688),
             ("/usr/sbin/mysqld", 26_132_744),
+            ("/usr/lib/postgresql/14/bin/postgres", 8_975_688),
         ];
         for (path, len) in binaries {
             if table.procs.iter().any(|p| p.exe == path) {
@@ -1302,12 +1400,17 @@ fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<Stri
             ("/usr/bin/mysqldump", 9_936_592),
             ("/usr/bin/php8.1", 5_419_056),
             ("/usr/bin/redis-cli", 1_054_832),
+            ("/usr/lib/postgresql/14/bin/psql", 731_768),
         ] {
             let mut node = stub_binary(path, len);
             node.meta.mtime = boot;
             nodes.insert(path.to_string(), node);
         }
         nodes.insert("/usr/bin/php".to_string(), link_node("php8.1", boot));
+        nodes.insert(
+            "/usr/bin/psql".to_string(),
+            link_node("/usr/lib/postgresql/14/bin/psql", boot),
+        );
         let mut dir = Node::directory(vec!["systemd".to_string()]);
         dir.meta.mtime = boot;
         nodes.insert("/usr/lib/systemd".to_string(), dir);
@@ -1735,6 +1838,7 @@ fn status_text(table: &Table, p: &Proc) -> String {
         106 => 108,
         113 => etc::MYSQL.1,
         114 => etc::REDIS.1,
+        115 => etc::POSTGRES.1,
         other => other,
     };
     lines.push(format!("Gid:\t{gid}\t{gid}\t{gid}\t{gid}"));

@@ -189,7 +189,7 @@ impl Net {
             backlog: if udp { 0 } else { 4_096 },
             ..Listener::wildcard(false, 53, "systemd-resolve", inode, fd)
         };
-        // The portal's three, nginx, MySQL and Redis, are on the ports their sensors answer. IPv4
+        // The portal's, nginx, MySQL, PostgreSQL and Redis, are on the ports their sensors answer. IPv4
         // sockets come before IPv6 ones, as the kernel gives them.
         let portal = |v6: bool, port: u16, comm, inode, fd, backlog| Listener {
             backlog,
@@ -200,6 +200,7 @@ impl Net {
             stub(false, 17_807, 14),
             Listener::wildcard(false, port, comm, 18_412, 3),
             portal(false, 80, "nginx", 19_020, 6, 511),
+            portal(false, 5432, "postgres", 18_990, 5, 244),
             portal(false, 6379, "redis-server", 18_966, 6, 511),
         ];
         if !telnet {
@@ -207,6 +208,7 @@ impl Net {
         }
         listeners.extend([
             portal(true, 80, "nginx", 19_021, 7, 511),
+            portal(true, 5432, "postgres", 18_991, 6, 244),
             portal(true, 6379, "redis-server", 18_967, 7, 511),
             portal(true, 3306, "mysqld", 19_208, 31, 80),
         ]);
@@ -1136,6 +1138,7 @@ fn service_name(port: u16) -> Option<&'static str> {
         53 => Some("domain"),
         80 => Some("http"),
         3306 => Some("mysql"),
+        5432 => Some("postgresql"),
         6379 => Some("redis"),
         _ => None,
     }
@@ -1472,6 +1475,7 @@ fn owner_uid(listener: &Listener) -> u32 {
         "systemd-resolve" => 102,
         "mysqld" => crate::etc::MYSQL.0,
         "redis-server" => crate::etc::REDIS.0,
+        "postgres" => crate::etc::POSTGRES.0,
         _ => 0,
     }
 }

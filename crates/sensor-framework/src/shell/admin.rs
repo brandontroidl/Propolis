@@ -210,6 +210,13 @@ const SERVICES: &[Stock] = &[
             &["man:polkit(8)"],
         )
     },
+    exited("postgresql.service", "PostgreSQL RDBMS", None),
+    running(
+        "postgresql@14-main.service",
+        "PostgreSQL Cluster 14-main",
+        "postgres",
+        &[],
+    ),
     running(
         "redis-server.service",
         "Advanced key-value store",

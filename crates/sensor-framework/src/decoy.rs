@@ -49,7 +49,7 @@ const CUSTOMER_B: [&str; 6] = [
 const STATUSES: [&str; 4] = ["paid", "paid", "shipped", "pending"];
 
 /// A stable number for this site: the same every time it is asked for.
-fn pick(label: &str, n: u64) -> u64 {
+pub(crate) fn pick(label: &str, n: u64) -> u64 {
     let mut h = Sha256::new();
     h.update(persona::hostname());
     h.update([0]);
@@ -68,6 +68,15 @@ fn hash_text(label: &str, n: u64, len: usize) -> String {
     (0..len as u64)
         .map(|i| char::from(B[(pick(label, n << 8 | i) % 64) as usize]))
         .collect()
+}
+
+/// What PostgreSQL would store for `user`'s password: random text of an md5 hash's shape.
+pub(crate) fn md5_text(user: &str) -> String {
+    format!(
+        "md5{:016x}{:016x}",
+        pick(&format!("pg-{user}"), 0),
+        pick(&format!("pg-{user}"), 1)
+    )
 }
 
 fn stamp(at: DateTime<Utc>) -> String {

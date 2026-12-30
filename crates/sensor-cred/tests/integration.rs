@@ -302,6 +302,89 @@ fn wrap_tds(pkt_type: u8, payload: &[u8]) -> Vec<u8> {
 
 // ---- PostgreSQL ----
 
+/// Bound parameters reach the statement, a transaction's state is in ReadyForQuery, binary
+/// results are encoded, and `COPY` runs in both directions.
+#[tokio::test]
+async fn postgresql_answers_like_a_server_with_data() {
+    let srv = TestServer::start("postgresql").await;
+    let mut conn = TcpStream::connect(srv.addr).await.unwrap();
+    fn msg(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut m = vec![kind];
+        m.extend_from_slice(&((4 + body.len()) as i32).to_be_bytes());
+        m.extend_from_slice(body);
+        m
+    }
+    async fn until_ready(conn: &mut TcpStream) -> Vec<(u8, Vec<u8>)> {
+        let mut all = Vec::new();
+        loop {
+            let mut head = [0u8; 5];
+            conn.read_exact(&mut head).await.unwrap();
+            let len = i32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize - 4;
+            let mut body = vec![0u8; len];
+            conn.read_exact(&mut body).await.unwrap();
+            all.push((head[0], body));
+            // The password request, a finished message, or a COPY that wants its rows.
+            let first = all.len() == 1;
+            if head[0] == b'Z' || head[0] == b'G' || (first && head[0] == b'R') {
+                return all;
+            }
+        }
+    }
+    let startup = msg(0, b"\0\x03\0\0user\0postgres\0database\0portal\0\0");
+    conn.write_all(&startup[1..]).await.unwrap();
+    until_ready(&mut conn).await;
+    conn.write_all(&msg(b'p', b"md5x\0")).await.unwrap();
+    // AuthenticationOk ends the helper's first read; the rest follows.
+    until_ready(&mut conn).await;
+    until_ready(&mut conn).await;
+
+    // SELECT with a text parameter and binary results: id is an int4, total a numeric.
+    let mut send = msg(
+        b'P',
+        b"q\0select id, total::numeric from orders where id > $1 order by id limit 1\0\0\0",
+    );
+    send.extend(msg(b'B', b"\0q\0\0\0\0\x01\0\0\0\x041800\0\x01\0\x01"));
+    send.extend(msg(b'E', b"\0\0\0\0\0"));
+    send.extend(msg(b'S', b""));
+    conn.write_all(&send).await.unwrap();
+    let got = until_ready(&mut conn).await;
+    let kinds: Vec<u8> = got.iter().map(|m| m.0).collect();
+    assert_eq!(kinds, b"12DCZ");
+    let row = &got[2].1;
+    assert_eq!(&row[..6], &[0, 2, 0, 0, 0, 4]);
+    let id = i32::from_be_bytes(row[6..10].try_into().unwrap());
+    assert!(id > 1800, "{id}");
+
+    for (sql, kinds, state) in [
+        ("begin", &b"CZ"[..], b"T"),
+        ("select nope", b"EZ", b"E"),
+        ("select 1", b"EZ", b"E"),
+        ("rollback", b"CZ", b"I"),
+        ("create table t(a int, b text)", b"CZ", b"I"),
+    ] {
+        let body = [sql.as_bytes(), b"\0"].concat();
+        conn.write_all(&msg(b'Q', &body)).await.unwrap();
+        let got = until_ready(&mut conn).await;
+        assert_eq!(got.iter().map(|m| m.0).collect::<Vec<_>>(), kinds, "{sql}");
+        assert_eq!(got.last().unwrap().1, state, "{sql}");
+    }
+    conn.write_all(&msg(b'Q', b"copy t from stdin\0"))
+        .await
+        .unwrap();
+    assert_eq!(until_ready(&mut conn).await[0].0, b'G');
+    let mut rows = msg(b'd', b"1\tx\n2\t\\N\n");
+    rows.extend(msg(b'c', b""));
+    conn.write_all(&rows).await.unwrap();
+    assert_eq!(until_ready(&mut conn).await[0].1, b"COPY 2\0");
+    conn.write_all(&msg(b'Q', b"copy t to stdout\0"))
+        .await
+        .unwrap();
+    let got = until_ready(&mut conn).await;
+    assert_eq!(got[1].1, b"1\tx\n");
+    assert_eq!(got[2].1, b"2\t\\N\n");
+    srv.handle.abort();
+}
+
 #[tokio::test]
 async fn postgresql_captures_username() {
     let srv = TestServer::start("postgresql").await;
@@ -390,21 +473,26 @@ async fn postgresql_captures_username() {
     q.extend_from_slice(sql);
     conn.write_all(&q).await.unwrap();
     let (t, body) = read_msg(&mut conn).await;
-    assert_eq!(t, b'E', "a query is refused, not ignored");
+    assert_eq!(t, b'T', "a query is answered");
+    assert!(body.windows(8).any(|w| w == b"version\0"), "{body:?}");
+    let (t, body) = read_msg(&mut conn).await;
+    assert_eq!(t, b'D');
     assert!(
-        body.windows(6).any(|w| w == b"C42501"),
-        "SQLSTATE in the error: {body:?}"
+        body.windows(16).any(|w| w == b"PostgreSQL 14.13"),
+        "{body:?}"
     );
+    assert_eq!(read_msg(&mut conn).await.0, b'C');
     let (t, _) = read_msg(&mut conn).await;
     assert_eq!(t, b'Z', "ReadyForQuery again: the session is still open");
     // A second statement proves the loop.
     conn.write_all(&q).await.unwrap();
-    assert_eq!(read_msg(&mut conn).await.0, b'E');
-    assert_eq!(read_msg(&mut conn).await.0, b'Z');
+    for kind in b"TDCZ" {
+        assert_eq!(read_msg(&mut conn).await.0, *kind);
+    }
 
     // The extended protocol, as a client library sends it: Parse then Flush must yield
     // ParseComplete at once (a Flush with no reply stalled such clients), then Bind, Execute
-    // and Sync yield BindComplete, the refusal, and ReadyForQuery. The SQL is recorded from
+    // and Sync yield BindComplete, the row, and ReadyForQuery. The SQL is recorded from
     // Parse.
     let ext_sql = b"SELECT 42 AS extended_probe\0";
     let mut parse = vec![b'P'];
@@ -429,15 +517,16 @@ async fn postgresql_captures_username() {
     rest.extend_from_slice(&[b'S', 0, 0, 0, 4]);
     conn.write_all(&rest).await.unwrap();
     assert_eq!(read_msg(&mut conn).await.0, b'2', "BindComplete");
-    assert_eq!(read_msg(&mut conn).await.0, b'E', "Execute is refused");
+    let (tag, body) = read_msg(&mut conn).await;
     assert_eq!(
-        read_msg(&mut conn).await.0,
-        b'Z',
-        "Sync ends the error state"
+        (tag, &body[..]),
+        (b'D', &[0, 1, 0, 0, 0, 2, b'4', b'2'][..])
     );
+    assert_eq!(read_msg(&mut conn).await.0, b'C');
+    assert_eq!(read_msg(&mut conn).await.0, b'Z');
 
-    // Describe: a statement is answered with ParameterDescription then NoData, a portal with
-    // NoData alone. Only NoData for a statement is a malformed exchange.
+    // Describe: a statement is answered with ParameterDescription then RowDescription, a portal
+    // with RowDescription alone.
     let describe_statement = [b'D', 0, 0, 0, 6, b'S', 0];
     let describe_portal = [b'D', 0, 0, 0, 6, b'P', 0];
     let flush = [b'H', 0, 0, 0, 4];
@@ -446,13 +535,15 @@ async fn postgresql_captures_username() {
     let (tag, body) = read_msg(&mut conn).await;
     assert_eq!(tag, b't', "ParameterDescription for a statement");
     assert_eq!(body, vec![0, 0], "zero parameters");
-    assert_eq!(read_msg(&mut conn).await.0, b'n', "then NoData");
+    let (tag, body) = read_msg(&mut conn).await;
+    assert_eq!(tag, b'T');
+    assert!(body.starts_with(b"\0\x01extended_probe\0"), "{body:?}");
     conn.write_all(&describe_portal).await.unwrap();
     conn.write_all(&flush).await.unwrap();
     assert_eq!(
         read_msg(&mut conn).await.0,
-        b'n',
-        "NoData alone for a portal"
+        b'T',
+        "RowDescription alone for a portal"
     );
 
     // A statement with a placeholder describes that placeholder: a client told its `$1` does
@@ -474,18 +565,15 @@ async fn postgresql_captures_username() {
         vec![0, 1, 0, 0, 0, 23],
         "one int4 parameter from the cast"
     );
-    assert_eq!(read_msg(&mut conn).await.0, b'n');
+    assert_eq!(read_msg(&mut conn).await.0, b'T');
 
-    // Error recovery: after a refused Execute everything up to Sync is discarded, a simple
-    // Query included. It used to be answered (and recorded) inside the error state.
-    conn.write_all(&rest).await.unwrap();
-    assert_eq!(read_msg(&mut conn).await.0, b'2');
-    assert_eq!(read_msg(&mut conn).await.0, b'E');
-    assert_eq!(read_msg(&mut conn).await.0, b'Z');
-    let mut bind_execute = rest.clone();
-    bind_execute.truncate(rest.len() - 5); // drop the Sync
-    conn.write_all(&bind_execute).await.unwrap();
-    assert_eq!(read_msg(&mut conn).await.0, b'2');
+    // Error recovery: after an error everything up to Sync is discarded, a simple Query included.
+    // It used to be answered (and recorded) inside the error state.
+    let mut missing = vec![b'E'];
+    missing.extend_from_slice(&12i32.to_be_bytes());
+    missing.extend_from_slice(b"no\0x");
+    missing.extend_from_slice(&0i32.to_be_bytes());
+    conn.write_all(&missing).await.unwrap();
     assert_eq!(read_msg(&mut conn).await.0, b'E', "in the error state");
     let ignored_sql = b"SELECT 'ignored in error state'\0";
     let mut ignored = vec![b'Q'];
@@ -503,12 +591,9 @@ async fn postgresql_captures_username() {
     after.extend_from_slice(&((4 + after_sql.len()) as i32).to_be_bytes());
     after.extend_from_slice(after_sql);
     conn.write_all(&after).await.unwrap();
-    assert_eq!(
-        read_msg(&mut conn).await.0,
-        b'E',
-        "a Query after Sync is handled"
-    );
-    assert_eq!(read_msg(&mut conn).await.0, b'Z');
+    for kind in b"TDCZ" {
+        assert_eq!(read_msg(&mut conn).await.0, *kind, "handled after Sync");
+    }
     conn.write_all(&[b'X', 0, 0, 0, 4]).await.unwrap();
 
     tokio::time::sleep(Duration::from_millis(200)).await;

@@ -279,6 +279,21 @@ impl Session {
         }
     }
 
+    /// The server as this connection left it, to a new one of `user`'s.
+    pub fn reconnected(&self, user: &str) -> Self {
+        Self {
+            user: user.to_string(),
+            connection_id: self.connection_id.saturating_add(1),
+            database: None,
+            ..self.clone()
+        }
+    }
+
+    /// The portal's tables as they stand.
+    pub fn portal(&self) -> Vec<Table> {
+        self.tables(DATABASE)
+    }
+
     fn databases(&self) -> Vec<String> {
         let mut all: Vec<String> = [
             "information_schema",

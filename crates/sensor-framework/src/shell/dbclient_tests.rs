@@ -54,6 +54,13 @@ fn every_view_of_the_host_shows_the_portals_servers() {
             &["0.0.0.0:6379", "[::]:6379"],
         ),
         (
+            "postgres",
+            "/usr/lib/postgresql/14/bin/postgres",
+            "postgres",
+            "postgresql@14-main",
+            &["0.0.0.0:5432", "[::]:5432"],
+        ),
+        (
             "php-fpm8.1",
             "php-fpm: master process",
             "root",
@@ -97,6 +104,7 @@ fn every_view_of_the_host_shows_the_portals_servers() {
         ("nginx", "1.18.0-"),
         ("mysql-community-server", crate::decoy_sql::VERSION),
         ("redis-server", "6:7.2.4-"),
+        ("postgresql-14", "14.13-0ubuntu0.22.04.1"),
     ] {
         let found = crate::packages::find(package).unwrap();
         assert!(found.version.starts_with(version), "{}", found.version);
@@ -244,4 +252,134 @@ fn a_client_in_a_script_or_an_exec_request_never_takes_the_terminal() {
     assert!(sh.prompt().starts_with("root@"));
     out(&mut sh, "mysql | cat");
     assert!(sh.prompt().starts_with("root@"));
+}
+
+#[test]
+fn psql_runs_commands_or_holds_the_terminal() {
+    let mut sh = shell();
+    // The socket trusts any role that exists; root is not one.
+    assert!(out(&mut sh, "psql").contains("FATAL:  role \"root\" does not exist"));
+    assert!(out(&mut sh, "psql -h 198.51.100.9 -U postgres").contains("Connection timed out"));
+    assert_eq!(out(&mut sh, "psql -U postgres -tAc 'select 1+1'"), "2\n");
+    assert_eq!(
+        out(
+            &mut sh,
+            "su - postgres -c \"psql -c 'select current_user'\""
+        ),
+        " current_user \n--------------\n postgres\n(1 row)\n\n"
+    );
+    assert_eq!(
+        out(
+            &mut sh,
+            "psql -U postgres portal -c 'select nope from users'"
+        ),
+        "ERROR:  column \"nope\" does not exist\nLINE 1: select nope from users\n               ^\n"
+    );
+    assert!(out(&mut sh, "psql -U postgres portal").starts_with("psql (14.13 "));
+    assert_eq!(sh.prompt(), "portal=# ");
+    assert!(out(&mut sh, "\\dt").contains(" public | users    | table | postgres\n(3 rows)\n"));
+    assert!(out(&mut sh, "\\d users").contains(" last_login_at | timestamp without time zone |"));
+    assert_eq!(out(&mut sh, "begin;"), "BEGIN\n");
+    assert_eq!(sh.prompt(), "portal=*# ");
+    assert_eq!(out(&mut sh, "select"), "");
+    assert_eq!(sh.prompt(), "portal-*# ");
+    let (result, events) = sh.handle_input("count(*) from users;");
+    assert!(String::from_utf8_lossy(result.bytes()).contains("\n    12\n(1 row)\n"));
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].metadata["classification"], "supported");
+    // The way out of a client into a shell.
+    assert_eq!(out(&mut sh, "\\! whoami"), "root\n");
+    assert_eq!(sh.prompt(), "portal=*# ");
+    assert_eq!(out(&mut sh, "\\q"), "");
+    assert!(sh.prompt().starts_with("root@"));
+
+    // Over TCP it asks for a password, which leaves no trace.
+    assert_eq!(out(&mut sh, "psql -h localhost -U deploy portal"), "");
+    assert_eq!(sh.prompt(), "Password for user deploy: ");
+    assert!(sh.hides_input());
+    let (_, events) = sh.start_line("my-own-secret-9");
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(sh.prompt(), "portal=# ");
+    out(&mut sh, "\\q");
+    assert!(!out(&mut sh, "history").contains("my-own-secret-9"));
+}
+
+#[test]
+fn what_one_client_changes_the_next_one_finds() {
+    let mut sh = shell();
+    out(&mut sh, "mysql -e 'drop table orders' portal");
+    assert_eq!(
+        out(&mut sh, "mysql -Ne 'show tables' portal | cat"),
+        "settings\nusers\n"
+    );
+    assert!(!out(&mut sh, "mysqldump portal").contains("`orders`"));
+    out(&mut sh, "redis-cli");
+    out(&mut sh, "set note hello");
+    out(&mut sh, "exit");
+    assert_eq!(out(&mut sh, "redis-cli get note"), "\"hello\"\n");
+    out(&mut sh, "psql -U postgres portal");
+    out(
+        &mut sh,
+        "create table note(t text); insert into note values ('pay');",
+    );
+    out(&mut sh, "\\q");
+    assert_eq!(
+        out(&mut sh, "psql -U postgres portal -tAc 'select t from note'"),
+        "pay\n"
+    );
+    // Another session finds the servers as they were.
+    assert!(out(&mut shell(), "mysqldump portal").contains("`orders`"));
+}
+
+#[test]
+fn the_servers_files_and_logs_are_live() {
+    let mut sh = shell();
+    let listing = out(&mut sh, "ls -l /var/lib/mysql /var/lib/mysql/portal");
+    for line in [
+        " 12582912 ",
+        " ibdata1",
+        " 98304 ",
+        " users.ibd",
+        " users.frm",
+    ] {
+        assert!(listing.contains(line), "{line}\n{listing}");
+    }
+    let rows = sh
+        .fs
+        .read_all("/var/lib/mysql/portal/users.ibd", 98_304)
+        .unwrap();
+    assert!(String::from_utf8_lossy(&rows).contains("admin@portal.internal"));
+
+    // Every line is dated between the server's start and now, in order.
+    let now = chrono::Utc::now();
+    for path in ["/var/log/nginx/access.log.1", "/var/log/nginx/access.log"] {
+        let text = out(&mut sh, &format!("cat {path}"));
+        let mut last = None;
+        for line in text.lines() {
+            assert!(
+                line.starts_with("10.8.0."),
+                "only the persona's network: {line}"
+            );
+            let date = line.split(['[', ']']).nth(1).unwrap();
+            let at = chrono::DateTime::parse_from_str(date, "%d/%b/%Y:%H:%M:%S %z").unwrap();
+            assert!(at <= now, "{line}");
+            assert!(last.is_none_or(|l| l <= at), "{line}");
+            last = Some(at);
+        }
+    }
+    assert!(!out(&mut sh, "cat /var/log/nginx/access.log.1").is_empty());
+    let pid = out(&mut sh, "pidof redis-server");
+    assert!(
+        out(&mut sh, "cat /var/log/redis/redis-server.log").contains(&format!("{}:M ", pid.trim()))
+    );
+    // The files are the session's to change.
+    assert_eq!(
+        out(
+            &mut sh,
+            "echo > /var/log/nginx/access.log; cat /var/log/nginx/access.log"
+        ),
+        "\n"
+    );
+    out(&mut sh, "rm -f /var/lib/mysql/ibdata1");
+    assert!(!out(&mut sh, "ls /var/lib/mysql").contains("ibdata1"));
 }

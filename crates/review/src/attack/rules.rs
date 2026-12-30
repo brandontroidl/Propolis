@@ -394,9 +394,9 @@ pub const RULES: [Rule; 35] = [
 /// `DATA`, a Redis `CONFIG`) in the same event shape, so neither is read as a shell line.
 pub const SHELL_SENSORS: [&str; 2] = ["ssh", "telnet"];
 
-/// Sensors whose `command` is SQL text. Only `postgresql` records statements today; the MySQL and
-/// SQL Server sensors answer the login and nothing after it, and are listed so their statements
-/// are read the day they are recorded.
+/// Sensors whose `command` is SQL text. `postgresql` and `mysql` record statements; the SQL
+/// Server sensor answers the login and nothing after it, and is listed so its statements are read
+/// the day they are recorded.
 pub const SQL_SENSORS: [&str; 3] = ["postgresql", "mysql", "mssql"];
 
 /// The sensor whose commands are Redis commands recorded as structured fields.

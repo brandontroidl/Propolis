@@ -46,6 +46,13 @@
 
 ### Added
 
+- **PostgreSQL answers queries** - it holds the made-up portal database instead of refusing every
+  statement. `psql`, `pg_dump` and the common drivers work against it, `COPY ... FROM PROGRAM`
+  appears to succeed and runs nothing, and its `settings` table carries a canary of its own
+  (`crates/sensor-framework/src/decoy_pg.rs#Session::run`).
+- **The fake shell's servers keep state** - PostgreSQL and `psql` join the others, what one database
+  client changes the next one finds, MySQL has its table files, and the nginx, MySQL, PostgreSQL and
+  Redis logs are filled in (`crates/sensor-framework/src/shell/portal_state.rs#FakeShell::portal_nodes`).
 - **The fake shell runs the made-up business too** - inside SSH and telnet, `ps`, `ss`, `systemctl`,
   `dpkg` and `/etc/passwd` now show the nginx, php-fpm, MySQL and Redis whose ports are open, with
   their configuration and the site under `/var/www/portal`. `mysql`, `mysqldump` and `redis-cli`

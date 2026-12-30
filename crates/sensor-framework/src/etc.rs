@@ -48,6 +48,7 @@ fwupd-refresh:x:111:115:fwupd-refresh user,,,:/run/systemd:/usr/sbin/nologin
 usbmux:x:112:46:usbmux daemon,,,:/var/lib/usbmux:/usr/sbin/nologin
 mysql:x:113:116:MySQL Server,,,:/nonexistent:/bin/false
 redis:x:114:117::/var/lib/redis:/usr/sbin/nologin
+postgres:x:115:119:PostgreSQL administrator,,,:/var/lib/postgresql:/bin/bash
 ubuntu:x:1000:1000:Ubuntu:/home/ubuntu:/bin/bash
 lxd:x:999:100::/var/snap/lxd/common/lxd:/bin/false
 deploy:x:1001:1001::/home/deploy:/bin/bash
@@ -109,6 +110,8 @@ landscape:x:114:
 fwupd-refresh:x:115:
 mysql:x:116:
 redis:x:117:
+ssl-cert:x:118:postgres
+postgres:x:119:
 ubuntu:x:1000:
 deploy:x:1001:
 ";
@@ -125,6 +128,7 @@ pub const ADM_GID: u32 = 4;
 pub const WWW_DATA: (u32, u32) = (33, 33);
 pub const MYSQL: (u32, u32) = (113, 116);
 pub const REDIS: (u32, u32) = (114, 117);
+pub const POSTGRES: (u32, u32) = (115, 119);
 pub const DEPLOY: (u32, u32) = (1001, 1001);
 
 /// The units a stock 22.04 server image enables, by the target whose `.wants` directory links
@@ -140,6 +144,8 @@ pub const ENABLED_UNITS: &[(&str, &str)] = &[
     ("multi-user.target", "networkd-dispatcher.service"),
     ("multi-user.target", "nginx.service"),
     ("multi-user.target", "php8.1-fpm.service"),
+    ("multi-user.target", "postgresql.service"),
+    ("multi-user.target", "postgresql@14-main.service"),
     ("multi-user.target", "redis-server.service"),
     ("multi-user.target", "rsyslog.service"),
     ("multi-user.target", "setvtrgb.service"),

@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **The files and commands a fingerprint script reads are there.** `/proc/sys/kernel/osrelease`,
+  `/proc/sys/kernel/hostname`, `/etc/debian_version`, `/etc/machine-id`, `/etc/ssh/sshd_config`, the DMI
+  strings and about sixty more answered "No such file"; `lscpu`, `lsblk`, `lsmod`, `sysctl`,
+  `lsb_release`, `hostnamectl`, `last` and `systemd-detect-virt` answered "command not found".
+- **The fake host remembers an address, and `su` changes who it is.** What an address changed
+  (tables, Redis keys, files) is still changed when it reconnects within six hours. `su` now moves
+  `id`, the prompt and file permissions to the account, `pg_dump` and `pg_dumpall` are commands in the
+  shell, a PostgreSQL `ROLLBACK` undoes its transaction, and `/etc/crontab` and `/etc/cron.d` exist, so
+  a persistence script that writes there succeeds and is recorded.
 - **Every sensor whose protocol carries a version now advertises one with known CVEs.** SSH moves to
   `8.9p1 Ubuntu-3ubuntu0.7`, before the regreSSHion fix (CVE-2024-6387) that the old banner's
   `3ubuntu0.10` contained, and the shell's package list moves with it. FTP moves from vsFTPd 3.0.5 to

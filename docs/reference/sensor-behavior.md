@@ -278,9 +278,32 @@ MySQL, PostgreSQL and Redis run from the server's start in the process table up 
 (`crates/sensor-framework/src/shell/portal_state.rs#FakeShell::portal_nodes`). The access log names only
 addresses of the persona's own network, since any public one would be somebody's.
 
-Known gaps: `pg_dump` works against the PostgreSQL port but is not a command in the shell, the access
-log does not show the intruder's own visits over HTTP, and `su postgres` changes the name `psql` uses
-but not what `id` prints.
+`pg_dump` and `pg_dumpall` write the same databases as plain scripts
+(`crates/sensor-framework/src/decoy_pg.rs#Session::dump`).
+
+**What a fingerprint script asks** is answered from one set of files
+(`crates/sensor-framework/src/host_files.rs#FILES`): `/proc/sys`, `/proc/cmdline`, `/proc/stat`, the DMI and
+Xen files under `/sys`, `/etc/debian_version` and the rest of a stock `/etc`, `syslog` and `auth.log`
+with the intruder's own login. `lscpu`, `lsblk`, `lsmod`, `sysctl`, `lsb_release`, `hostnamectl`, `last`
+and `systemd-detect-virt` read the same files. The machine and boot ids are a digest of the real
+machine's id, so each site shows its own and none shows the real one.
+
+**`su`** opens a shell as an account of `/etc/passwd`: `id`, the prompt and the environment follow
+it, files are held to their permissions, and `apt`, `systemctl` and `mount` refuse it as they refuse
+anyone but root (`crates/sensor-framework/src/shell/account.rs#FakeShell::needs_root`). From such an
+account, `su` asks for a password and takes any. The password is compared with the planted
+credentials and dropped, as at the login.
+
+**An address that comes back finds what it changed** for six hours after the change
+(`crates/sensor-framework/src/returning.rs#KEPT_FOR`): dropped and created tables, Redis keys, and the
+files a shell wrote or removed. Every other address sees the host as it was built. This is memory
+only, bounded in entries and size, and gone when the sensor restarts. Files over 128 KiB are not kept
+(the spool has them), and a shipped directory such as `/tmp` is always back. PostgreSQL's
+`ROLLBACK` undoes what its transaction changed, and an open transaction is not kept.
+
+Known gaps: each sensor remembers on its own, so a table dropped through the MySQL port is still there
+for the SSH shell's `mysql`, and the shell's access log does not show the intruder's own visits over
+HTTP. `chmod` changes only whether a file is executable.
 
 ### Fake shell (SSH, Telnet, ADB)
 

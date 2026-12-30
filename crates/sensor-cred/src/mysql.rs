@@ -5,6 +5,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use sensor_framework::decoy_sql::{Answer, Session, VERSION};
 use sensor_framework::listener::normalize_dual_stack;
+use sensor_framework::returning;
 use sensor_framework::sanitize_value;
 use sensor_framework::{
     ConnectionBounds, EventEmitter, MaybeTlsStream, TlsServer, Uuid, WanResolver,
@@ -98,7 +99,10 @@ pub async fn handle_connection(
         ))
         .await;
 
-    let mut session = Session::new(source_ip, &username, connection_id);
+    let mut session = match returning::MYSQL.get(source_ip) {
+        Some(left) => left.reconnected(&username),
+        None => Session::new(source_ip, &username, connection_id),
+    };
     let first = match requested_database(&response) {
         Some(name) => session.use_database(&name),
         None => Answer::Ok { affected: 0 },
@@ -136,7 +140,12 @@ pub async fn handle_connection(
                         tls,
                     ))
                     .await;
-                encode(1, &session.run(&text))
+                let before = session.changes();
+                let answer = session.run(&text);
+                if session.changes() != before {
+                    returning::MYSQL.put(source_ip, &session);
+                }
+                encode(1, &answer)
             }
             COM_FIELD_LIST => {
                 let table = extract_nul_string(body);

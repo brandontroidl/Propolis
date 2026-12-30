@@ -213,6 +213,8 @@ pub(super) struct Call {
 #[derive(Debug, Clone)]
 pub(super) struct ShellState {
     pub cwd: String,
+    /// Who the shell runs as once `su` changed it; `None` is root.
+    pub account: Option<std::sync::Arc<super::account::Account>>,
     pub oldpwd: Option<String>,
     pub vars: BTreeMap<String, Var>,
     pub umask: u16,
@@ -276,6 +278,7 @@ impl ShellState {
     pub(super) fn login(flavor: ShellFlavor, pid: u32, hostname: &str) -> Self {
         let mut state = Self {
             cwd: String::new(),
+            account: None,
             oldpwd: None,
             vars: BTreeMap::new(),
             umask: 0o022,
@@ -349,6 +352,7 @@ impl ShellState {
         );
         Self {
             cwd: self.cwd.clone(),
+            account: self.account.clone(),
             oldpwd: self.oldpwd.clone(),
             vars,
             umask: self.umask,
@@ -1786,6 +1790,8 @@ impl FakeShell {
     /// A redirection target. Bash refuses one that expands to anything but a single word; dash
     /// and mksh take it whole.
     fn redirect_target(&mut self, word: &Word) -> Result<String, CommandResult> {
+        // It is opened before the command is dispatched, and `exit` may have changed the account.
+        self.hold_to_account();
         if self.is_bash() {
             return match self.expand_fields(word) {
                 Ok(mut fields) if fields.len() == 1 => Ok(fields.remove(0)),
@@ -1857,6 +1863,9 @@ impl FakeShell {
             Err(FsError::IsADirectory) => {
                 // Opening a directory succeeds; reading it fails, which the reader reports.
                 Ok((Vec::new(), resolved))
+            }
+            Err(FsError::AccessDenied) => {
+                Err(self.redirect_open_error(text, &FsError::AccessDenied))
             }
             Err(_) => Err(self.input_open_error(text)),
         }

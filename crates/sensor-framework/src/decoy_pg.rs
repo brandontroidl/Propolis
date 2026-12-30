@@ -493,6 +493,9 @@ pub enum Block {
     Failed,
 }
 
+/// What a connection changed: databases made and gone, its own tables, tables dropped.
+type Changed = (Vec<String>, Vec<String>, Vec<Table>, Vec<String>);
+
 /// Units of work left. One task holds a session at a time; it is atomic only so that a session can
 /// be spent from through a shared reference and still move between threads.
 #[derive(Debug)]
@@ -518,6 +521,10 @@ pub struct Session {
     /// The tables this connection changed or made, in place of the decoy's.
     own: Vec<Table>,
     dropped: Vec<String>,
+    /// Counts the statements that changed any of the four lists above.
+    changes: u64,
+    /// Those lists as they were at `BEGIN`, for a `ROLLBACK`.
+    before: Option<Box<Changed>>,
     /// `PREPARE`d statements, by name.
     prepared: Vec<(String, String)>,
     /// Open cursors: a name, and the rows not fetched yet.
@@ -1553,11 +1560,19 @@ impl Session {
             gone: Vec::new(),
             own: Vec::new(),
             dropped: Vec::new(),
+            changes: 0,
+            before: None,
             prepared: Vec::new(),
             cursors: Vec::new(),
             work: Work(AtomicUsize::new(MAX_WORK)),
             added: 0,
         }
+    }
+
+    /// Changes whenever a statement changes what a later connection would find, and stands still
+    /// inside a transaction, whose changes nobody else sees until it ends.
+    pub fn changes(&self) -> Option<u64> {
+        (self.block == Block::Idle).then_some(self.changes)
     }
 
     /// The server as this connection left it, to a new one.
@@ -1567,9 +1582,88 @@ impl Session {
             gone: self.gone.clone(),
             own: self.own.clone(),
             dropped: self.dropped.clone(),
+            changes: self.changes,
             added: self.added,
             ..Self::new(self.reader, user, database, self.pid.saturating_add(1))
         }
+    }
+
+    /// The current database as `pg_dump` writes it. `only` names the tables wanted, all when
+    /// empty; `None` when none of them is there.
+    pub fn dump(&self, only: &[String], schema: bool, data: bool) -> Option<String> {
+        let mut tables = self.tables();
+        tables.retain(|t| {
+            only.is_empty()
+                || only
+                    .iter()
+                    .any(|w| w.rsplit('.').next() == Some(t.name.as_str()))
+        });
+        if tables.is_empty() && !only.is_empty() {
+            return None;
+        }
+        let mut out = format!(
+            "--\n-- PostgreSQL database dump\n--\n\n\
+             -- Dumped from database version {VERSION}\n\
+             -- Dumped by pg_dump version {VERSION}\n\n\
+             SET statement_timeout = 0;\n\
+             SET lock_timeout = 0;\n\
+             SET idle_in_transaction_session_timeout = 0;\n\
+             SET client_encoding = 'UTF8';\n\
+             SET standard_conforming_strings = on;\n\
+             SELECT pg_catalog.set_config('search_path', '', false);\n\
+             SET check_function_bodies = false;\n\
+             SET xmloption = content;\n\
+             SET client_min_messages = warning;\n\
+             SET row_security = off;\n\n"
+        );
+        let heading = |name: &str, kind: &str| {
+            format!(
+                "--\n-- {}Name: {name}; Type: {kind}; Schema: public; Owner: postgres\n--\n\n",
+                if kind == "TABLE DATA" {
+                    "Data for "
+                } else {
+                    ""
+                }
+            )
+        };
+        if schema {
+            if !tables.is_empty() {
+                out.push_str(
+                    "SET default_tablespace = '';\n\nSET default_table_access_method = heap;\n\n",
+                );
+            }
+            for t in &tables {
+                out.push_str(&heading(&t.name, "TABLE"));
+                let columns: Vec<String> = t
+                    .columns
+                    .iter()
+                    .map(|c| {
+                        let null = if c.name == "id" { " NOT NULL" } else { "" };
+                        format!("    {} {}{null}", c.name, type_title(c.kind))
+                    })
+                    .collect();
+                out.push_str(&format!(
+                    "CREATE TABLE public.{0} (\n{1}\n);\n\n\nALTER TABLE public.{0} OWNER TO postgres;\n\n",
+                    t.name,
+                    columns.join(",\n")
+                ));
+            }
+        }
+        if data {
+            for t in &tables {
+                out.push_str(&heading(&t.name, "TABLE DATA"));
+                let names: Vec<&str> = t.columns.iter().map(|c| c.name.as_str()).collect();
+                out.push_str(&format!(
+                    "COPY public.{} ({}) FROM stdin;\n",
+                    t.name,
+                    names.join(", ")
+                ));
+                out.extend(t.rows.iter().map(copy_line));
+                out.push_str("\\.\n\n\n");
+            }
+        }
+        out.push_str("--\n-- PostgreSQL database dump complete\n--\n\n");
+        Some(out)
     }
 
     pub fn user(&self) -> &str {
@@ -2199,6 +2293,14 @@ impl Session {
             "begin" | "start" => {
                 let notice = (self.block == Block::Open)
                     .then(|| "there is already a transaction in progress".to_string());
+                if self.block == Block::Idle {
+                    self.before = Some(Box::new((
+                        self.made.clone(),
+                        self.gone.clone(),
+                        self.own.clone(),
+                        self.dropped.clone(),
+                    )));
+                }
                 self.block = Block::Open;
                 Reply::Done {
                     tag: if verb == "start" {
@@ -2214,7 +2316,12 @@ impl Session {
                 let failed = self.block == Block::Failed;
                 self.block = Block::Idle;
                 self.cursors.clear();
+                let before = self.before.take();
                 done(if failed || matches!(verb, "rollback" | "abort") {
+                    if let Some(before) = before {
+                        (self.made, self.gone, self.own, self.dropped) = *before;
+                        self.changes += 1;
+                    }
                     "ROLLBACK"
                 } else {
                     "COMMIT"
@@ -2328,7 +2435,10 @@ impl Session {
                 )]],
                 tag: "EXPLAIN".to_string(),
             },
-            "create" | "drop" | "alter" => self.define(sql, t, params, verb)?,
+            "create" | "drop" | "alter" => {
+                self.changes += 1;
+                self.define(sql, t, params, verb)?
+            }
             "insert" | "update" | "delete" | "truncate" => self.change(sql, t, params, verb)?,
             "copy" => self.copy(sql, t, params)?,
             _ => return Err(syntax(t, 0, sql)),
@@ -2357,6 +2467,7 @@ impl Session {
             let copy = self.tables().into_iter().find(|t| t.name == name)?;
             self.own.push(copy);
         }
+        self.changes += 1;
         let database = self.database.clone();
         self.own.iter_mut().find(|t| mine(t, &database))
     }

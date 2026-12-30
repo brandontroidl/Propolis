@@ -322,12 +322,17 @@ impl FakeShell {
             .fs
             .read_all("/proc/self/mountinfo", 16_384)
             .unwrap_or_default();
-        let mut nodes = process_nodes(&table, &mounts, &mountinfo);
+        let mut nodes = process_nodes(&table, &mounts, &mountinfo, self.login_session_number());
         // `/proc/net` joins the process nodes in the same set: `set_generated` replaces the
         // whole set, so it has to be handed everything at once.
         nodes.extend(self.net_nodes(table.boot.timestamp()));
         if !table.android {
-            nodes.extend(self.portal_nodes(table.boot, table.now));
+            let sshd = table
+                .procs
+                .iter()
+                .find(|p| p.argv.iter().any(|a| a.starts_with("sshd: root")))
+                .map(|p| p.pid);
+            nodes.extend(self.portal_nodes(table.boot, table.now, sshd));
         }
         self.fs.set_generated(nodes);
         self.refresh_clock_nodes();
@@ -361,6 +366,34 @@ impl FakeShell {
             .put_generated("/proc/uptime", file_node(uptime, now.timestamp()));
         self.fs
             .put_generated("/proc/loadavg", file_node(loadavg, boot));
+        if table.android {
+            return;
+        }
+        // The same idle time, and the rest split as a quiet server's is.
+        let busy = total.saturating_sub(idle);
+        let cpu = format!(
+            "{} {} {} {idle} {} 0 {} {} 0 0",
+            busy / 2,
+            busy / 50,
+            busy / 4,
+            busy / 8,
+            busy / 40,
+            busy / 20
+        );
+        let stat = format!(
+            "cpu  {cpu}\ncpu0 {cpu}\nintr {}\nctxt {}\nbtime {boot}\nprocesses {}\nprocs_running 1\nprocs_blocked 0\n",
+            total.saturating_mul(2),
+            total.saturating_mul(4),
+            (secs / 9).saturating_add(u64::from(last_pid))
+        );
+        self.fs.put_generated("/proc/stat", file_node(stat, boot));
+        // A new one for every line.
+        let seed = crate::decoy::pick("uuid", now.timestamp_micros().unsigned_abs());
+        let uuid = crate::host_files::uuid(&format!("{seed:016x}{:016x}", seed.rotate_left(29)));
+        self.fs.put_generated(
+            "/proc/sys/kernel/random/uuid",
+            file_node(format!("{uuid}\n"), now.timestamp()),
+        );
     }
 
     /// The pid of the daemon the modeled init started under the kernel name `comm` (`sshd`,
@@ -1243,7 +1276,12 @@ fn stub_binary(path: &'static str, len: u64) -> Node {
     )
 }
 
-fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<String, Node> {
+fn process_nodes(
+    table: &Table,
+    mounts: &[u8],
+    mountinfo: &[u8],
+    session: u32,
+) -> HashMap<String, Node> {
     let mut nodes = HashMap::new();
     // One copy of each mount table, shared by every row's node.
     let mounts_blob = Blob::from_bytes(mounts.to_vec());
@@ -1298,6 +1336,28 @@ fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<Stri
         if p.attached {
             names.push("fd".to_string());
             names.push("maps".to_string());
+        }
+        // Which control group a process is in tells a container from a machine.
+        let cgroup = match p.pid {
+            _ if table.android => None,
+            1 => Some("0::/init.scope\n".to_string()),
+            _ if p.attached => Some(format!(
+                "0::/user.slice/user-0.slice/session-{session}.scope\n"
+            )),
+            _ => None,
+        };
+        if let Some(cgroup) = cgroup {
+            names.push("cgroup".to_string());
+            nodes.insert(format!("{base}/cgroup"), file_node(cgroup.as_str(), mtime));
+            if p.attached {
+                nodes.insert("/proc/self/cgroup".to_string(), file_node(cgroup, mtime));
+                nodes.insert(
+                    "/proc/self/comm".to_string(),
+                    file_node(format!("{}\n", p.comm), mtime),
+                );
+            }
+        }
+        if p.attached {
             names.sort_unstable();
         }
         let mut dir = Node::directory(names);
@@ -1400,17 +1460,28 @@ fn process_nodes(table: &Table, mounts: &[u8], mountinfo: &[u8]) -> HashMap<Stri
             ("/usr/bin/mysqldump", 9_936_592),
             ("/usr/bin/php8.1", 5_419_056),
             ("/usr/bin/redis-cli", 1_054_832),
+            ("/usr/lib/postgresql/14/bin/pg_dump", 436_872),
+            ("/usr/lib/postgresql/14/bin/pg_dumpall", 123_192),
             ("/usr/lib/postgresql/14/bin/psql", 731_768),
-        ] {
+        ]
+        .into_iter()
+        .chain(super::sysinfo::BINARIES)
+        {
             let mut node = stub_binary(path, len);
             node.meta.mtime = boot;
             nodes.insert(path.to_string(), node);
         }
-        nodes.insert("/usr/bin/php".to_string(), link_node("php8.1", boot));
         nodes.insert(
-            "/usr/bin/psql".to_string(),
-            link_node("/usr/lib/postgresql/14/bin/psql", boot),
+            "/usr/sbin/lsmod".to_string(),
+            link_node("../bin/kmod", boot),
         );
+        nodes.insert("/usr/bin/php".to_string(), link_node("php8.1", boot));
+        for name in ["pg_dump", "pg_dumpall", "psql"] {
+            nodes.insert(
+                format!("/usr/bin/{name}"),
+                link_node(&format!("/usr/lib/postgresql/14/bin/{name}"), boot),
+            );
+        }
         let mut dir = Node::directory(vec!["systemd".to_string()]);
         dir.meta.mtime = boot;
         nodes.insert("/usr/lib/systemd".to_string(), dir);

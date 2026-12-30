@@ -1,7 +1,8 @@
 //! `mysql`, `mysqldump`, `psql` and `redis-cli` in the fake shell, over the made-up portal the
 //! MySQL, PostgreSQL and Redis sensors serve ([`crate::decoy`], [`crate::decoy_sql`],
 //! [`crate::decoy_pg`]). Nothing connects anywhere: a host that is not this one is unreachable.
-//! What one client changes the next one started in the same shell finds changed ([`Servers`]).
+//! What one client changes the next one finds changed, in the same shell ([`Servers`]) or, on a
+//! sensor, when the same address is back ([`crate::returning`]).
 //!
 //! At a terminal `mysql`, `psql` and `redis-cli` open their own prompt. [`FakeShell::client_line`] then
 //! takes each line in the shell's place, until the client's own `exit`; every line is still one
@@ -18,6 +19,7 @@
     clippy::indexing_slicing
 )]
 
+use super::account::Account;
 use super::registry::Registry;
 use super::texttools::stopped;
 use super::trace::ParseNode;
@@ -26,6 +28,7 @@ use crate::canary;
 use crate::decoy;
 use crate::decoy_pg;
 use crate::decoy_sql::{Answer, Row, Session, VERSION};
+use crate::returning;
 use sensor_wire::SensorEvent;
 
 pub(super) fn register(r: &mut Registry) {
@@ -43,6 +46,9 @@ pub(super) fn register(r: &mut Registry) {
         FakeShell::cmd_redis_cli,
     );
     r.register_if("psql", ubuntu, HandlerId::Psql, FakeShell::cmd_psql);
+    for name in ["pg_dump", "pg_dumpall"] {
+        r.register_if(name, ubuntu, HandlerId::PgDump, FakeShell::cmd_pg_dump);
+    }
     for name in ["mysqld", "nginx", "php", "redis-server"] {
         r.register_if(
             name,
@@ -83,6 +89,11 @@ pub(super) enum Client {
         open: String,
     },
     Redis(Vec<(String, String)>),
+    /// `su`, which opens its shell once it has the password.
+    Su {
+        account: Account,
+        login: bool,
+    },
 }
 
 /// The three servers as this shell's clients left them.
@@ -91,8 +102,6 @@ pub(super) struct Servers {
     mysql: Option<Session>,
     postgres: Option<decoy_pg::Session>,
     redis: Option<Vec<(String, String)>>,
-    /// The account `su` last changed to, whose name `psql` goes by.
-    pub(super) account: Option<String>,
 }
 
 #[derive(Default)]
@@ -314,6 +323,39 @@ impl FakeShell {
             && !matches!(self.stdin, Stdin::Data { .. })
     }
 
+    /// Ask for a password with `prompt`, and then be `then`. False where nobody can type one.
+    pub(super) fn ask_password(&mut self, prompt: String, then: Client) -> bool {
+        let can = self.can_prompt();
+        if can {
+            self.client = Some(Box::new(Client::Password {
+                prompt,
+                then: Box::new(then),
+            }));
+        }
+        can
+    }
+
+    fn keep_mysql(&mut self, server: Session) {
+        if server.changes() != (0, 0, 0) {
+            returning::MYSQL.put(self.ctx.source_ip, &server);
+        }
+        self.servers.mysql = Some(server);
+    }
+
+    fn keep_postgres(&mut self, server: decoy_pg::Session) {
+        if server.changes().is_some_and(|n| n > 0) {
+            returning::POSTGRES.put(self.ctx.source_ip, &server);
+        }
+        self.servers.postgres = Some(server);
+    }
+
+    fn keep_redis(&mut self, keys: Vec<(String, String)>) {
+        if keys != decoy::cache(self.ctx.source_ip) {
+            returning::REDIS_CLI.put(self.ctx.source_ip, &keys);
+        }
+        self.servers.redis = Some(keys);
+    }
+
     fn is_this_host(&self, host: Option<&str>) -> bool {
         host.is_none_or(|h| {
             matches!(
@@ -326,7 +368,8 @@ impl FakeShell {
     fn mysql_session(&self, plan: &MysqlArgs) -> Session {
         // `/root/.my.cnf` names the user when the command does not.
         let user = plan.user.as_deref().unwrap_or("root");
-        match &self.servers.mysql {
+        let kept = returning::MYSQL.get(self.ctx.source_ip);
+        match kept.as_ref().or(self.servers.mysql.as_ref()) {
             Some(server) => server.reconnected(user),
             None => Session::new(self.ctx.source_ip, user, MYSQL_CONNECTION),
         }
@@ -424,7 +467,7 @@ impl FakeShell {
                 }
             }
         }
-        self.servers.mysql = Some(session);
+        self.keep_mysql(session);
         result
     }
 
@@ -501,15 +544,14 @@ impl FakeShell {
                 ),
             );
         }
-        let mut keys = self
-            .servers
-            .redis
-            .clone()
+        let mut keys = returning::REDIS_CLI
+            .get(self.ctx.source_ip)
+            .or_else(|| self.servers.redis.clone())
             .unwrap_or_else(|| decoy::cache(self.ctx.source_ip));
         let tty = self.stdout_is_terminal();
         if !command.is_empty() {
             let out = redis(&mut keys, &command, tty);
-            self.servers.redis = Some(keys);
+            self.keep_redis(keys);
             return CommandResult::stdout(out);
         }
         if self.can_prompt() {
@@ -525,7 +567,7 @@ impl FakeShell {
                 out.push_str(&redis(&mut keys, &words, false));
             }
         }
-        self.servers.redis = Some(keys);
+        self.keep_redis(keys);
         CommandResult::stdout(out)
     }
 
@@ -546,6 +588,7 @@ impl FakeShell {
             Client::Mysql { open, .. } if !open.is_empty() => "    -> ".to_string(),
             Client::Mysql { .. } => "mysql> ".to_string(),
             Client::Redis(_) => "127.0.0.1:6379> ".to_string(),
+            Client::Su { .. } => String::new(),
         })
     }
 
@@ -567,11 +610,17 @@ impl FakeShell {
         let Client::Password { then, .. } = *self.client.take()? else {
             return None;
         };
-        let (client, greeting) = match &*then {
-            Client::Psql { .. } => ("psql", psql_greeting()),
-            _ => ("mysql", greeting()),
+        let (client, greeting) = match *then {
+            Client::Su { account, login } => ("su", self.enter_account(account, login)),
+            next => {
+                let (name, greeting) = match next {
+                    Client::Psql { .. } => ("psql", psql_greeting()),
+                    _ => ("mysql", greeting()),
+                };
+                self.client = Some(Box::new(next));
+                (name, CommandResult::stdout(greeting))
+            }
         };
-        self.client = Some(then);
         let events = canary::recognise(line)
             .map(|hit| {
                 let mut event = self.command_event(serde_json::json!({
@@ -583,7 +632,7 @@ impl FakeShell {
             })
             .into_iter()
             .collect();
-        Some((CommandResult::stdout(greeting), events))
+        Some((greeting, events))
     }
 
     /// One line typed at a client's prompt.
@@ -612,11 +661,11 @@ impl FakeShell {
             None => return CommandResult::silent(0),
         };
         let out = match client.as_mut() {
-            Client::Password { .. } => String::new(),
+            Client::Password { .. } | Client::Su { .. } => String::new(),
             Client::Psql { session, open } => {
                 let lone = open.is_empty();
                 if lone && (leaves(word) || word == "\\q") {
-                    self.servers.postgres = Some(session.clone());
+                    self.keep_postgres(session.clone());
                     return CommandResult::silent(0);
                 }
                 if lone && let Some(command) = word.strip_prefix("\\!") {
@@ -648,7 +697,7 @@ impl FakeShell {
             }
             Client::Redis(keys) => {
                 if leaves(word) {
-                    self.servers.redis = Some(std::mem::take(keys));
+                    self.keep_redis(std::mem::take(keys));
                     return CommandResult::silent(0);
                 }
                 let words: Vec<&str> = line.split_whitespace().collect();
@@ -660,7 +709,7 @@ impl FakeShell {
             }
             Client::Mysql { session, open } => {
                 if open.is_empty() && (leaves(word) || word == "\\q") {
-                    self.servers.mysql = Some(session.clone());
+                    self.keep_mysql(session.clone());
                     return CommandResult::stdout("Bye\n");
                 }
                 let escape = word
@@ -714,47 +763,183 @@ impl FakeShell {
         CommandResult::stdout(out)
     }
 
+    /// Connect as `plan` says: the session, and whether a password has to be asked for.
+    fn pg_connect(
+        &mut self,
+        tool: &str,
+        plan: &PsqlArgs,
+    ) -> Result<(decoy_pg::Session, bool), CommandResult> {
+        let variable = |name: &str| self.state().get(name).map(str::to_string);
+        let user = plan
+            .user
+            .clone()
+            .or_else(|| variable("PGUSER"))
+            .unwrap_or_else(|| self.account_name());
+        let host = plan
+            .host
+            .clone()
+            .or_else(|| variable("PGHOST"))
+            .filter(|h| !h.starts_with('/'));
+        let status = if tool == "psql" { 2 } else { 1 };
+        if !self.is_this_host(host.as_deref()) {
+            let host = host.unwrap_or_default();
+            return Err(CommandResult::stderr(
+                status,
+                format!(
+                    "{tool}: error: connection to server at \"{host}\", port 5432 failed: Connection timed out\n\
+                     \tIs the server running on that host and accepting TCP/IP connections?\n"
+                ),
+            ));
+        }
+        if host.is_none() && user == "root" {
+            // The socket trusts whoever asks, and there is no role by root's name.
+            return Err(CommandResult::stderr(
+                status,
+                format!(
+                    "{tool}: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: FATAL:  role \"root\" does not exist\n"
+                ),
+            ));
+        }
+        let database = plan
+            .database
+            .clone()
+            .or_else(|| variable("PGDATABASE"))
+            .unwrap_or_else(|| user.clone());
+        let asks = host.is_some() && !plan.password && variable("PGPASSWORD").is_none();
+        let kept = returning::POSTGRES.get(self.ctx.source_ip);
+        let session = match kept.as_ref().or(self.servers.postgres.as_ref()) {
+            Some(server) => server.reconnected(&user, &database),
+            None => decoy_pg::Session::new(self.ctx.source_ip, &user, &database, PG_BACKEND),
+        };
+        Ok((session, asks))
+    }
+
+    /// `pg_dump [-s|-a] [-t TABLE]... [-f FILE] [DATABASE]`, and `pg_dumpall`. Always the plain
+    /// script, whatever `-F` asks for.
+    pub(super) fn cmd_pg_dump(&mut self, parts: &[&str]) -> CommandResult {
+        let tool = super::command_basename(parts.first().copied().unwrap_or("pg_dump")).to_string();
+        let args = parts.get(1..).unwrap_or(&[]);
+        if args.iter().any(|a| matches!(*a, "-V" | "--version")) {
+            return CommandResult::stdout(format!("{tool} (PostgreSQL) {}\n", decoy_pg::VERSION));
+        }
+        let everything = tool == "pg_dumpall";
+        let (mut schema, mut data, mut file) = (true, true, None);
+        let mut tables = Vec::new();
+        // What is left names the connection, as for `psql`.
+        let mut rest = Vec::new();
+        let mut words = args.iter().copied();
+        while let Some(word) = words.next() {
+            let (flag, value) = match word.split_once('=') {
+                Some((flag, value)) if word.starts_with("--") => (flag, Some(value)),
+                _ if word.len() > 2 && word.starts_with('-') && !word.starts_with("--") => {
+                    match word.split_at_checked(2) {
+                        Some((flag, value)) => (flag, Some(value)),
+                        None => (word, None),
+                    }
+                }
+                _ => (word, None),
+            };
+            match flag {
+                "-s" | "--schema-only" => data = false,
+                "-a" | "--data-only" => schema = false,
+                "-t" | "--table" => {
+                    tables.extend(value.or_else(|| words.next()).map(str::to_string))
+                }
+                "-f" | "--file" => file = value.or_else(|| words.next()).map(str::to_string),
+                "-F" | "--format" | "-Z" | "-n" | "-N" | "-T" | "-j" | "-E" if value.is_none() => {
+                    words.next();
+                }
+                "-F" | "--format" | "-Z" | "-n" | "-N" | "-T" | "-j" | "-E" | "-c" | "-C"
+                | "-O" | "-x" | "-v" | "-w" | "-W" | "-b" => {}
+                "-U" | "-h" | "-p" | "-d" => {
+                    rest.push(flag);
+                    rest.extend(value.or_else(|| words.next()));
+                }
+                _ => rest.push(word),
+            }
+        }
+        let plan = psql_args(&rest);
+        let (mut session, asks) = match self.pg_connect(&tool, &plan) {
+            Ok(connected) => connected,
+            Err(refused) => return refused,
+        };
+        if asks && !self.can_prompt() {
+            return CommandResult::stderr(
+                1,
+                format!(
+                    "{tool}: error: connection to server at \"localhost\" (127.0.0.1), port 5432 failed: fe_sendauth: no password supplied\n"
+                ),
+            );
+        }
+        let mut out = String::new();
+        if everything {
+            out.push_str(
+                "--\n-- PostgreSQL database cluster dump\n--\n\n\
+                 SET default_transaction_read_only = off;\n\n\
+                 SET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\n\n\
+                 --\n-- Roles\n--\n\n",
+            );
+            for (role, may) in [("deploy", "NO"), ("postgres", "")] {
+                out.push_str(&format!(
+                    "CREATE ROLE {role};\n\
+                     ALTER ROLE {role} WITH {may}SUPERUSER INHERIT {may}CREATEROLE {may}CREATEDB LOGIN {may}REPLICATION {may}BYPASSRLS PASSWORD '{}';\n",
+                    decoy::md5_text(role)
+                ));
+            }
+            out.push_str("\n\n");
+            for name in session.databases() {
+                if name.starts_with("template") {
+                    continue;
+                }
+                session.database.clone_from(&name);
+                out.push_str(&format!("\\connect {name}\n\n"));
+                out.push_str(&session.dump(&[], schema, data).unwrap_or_default());
+            }
+            out.push_str("--\n-- PostgreSQL database cluster dump complete\n--\n\n");
+        } else {
+            match session.dump(&tables, schema, data) {
+                Some(dump) => out = dump,
+                None => {
+                    return CommandResult::stderr(
+                        1,
+                        format!("{tool}: error: no matching tables were found\n"),
+                    );
+                }
+            }
+        }
+        if !self.charge_work(len_u64(out.len())) {
+            return stopped();
+        }
+        match file {
+            Some(file) => {
+                let path = self.resolve_logical(&file);
+                match self.traced_write_file(&path, out.as_bytes()) {
+                    Ok(()) => CommandResult::silent(0),
+                    Err(error) => CommandResult::stderr(
+                        1,
+                        format!(
+                            "{tool}: error: could not open output file \"{file}\": {}\n",
+                            super::budget_refusal_text(&error)
+                                .unwrap_or("No such file or directory")
+                        ),
+                    ),
+                }
+            }
+            None => CommandResult::stdout(out),
+        }
+    }
+
     pub(super) fn cmd_psql(&mut self, parts: &[&str]) -> CommandResult {
         let args = parts.get(1..).unwrap_or(&[]);
         if args.iter().any(|a| matches!(*a, "-V" | "--version")) {
             return CommandResult::stdout(format!("psql (PostgreSQL) {}\n", decoy_pg::VERSION));
         }
         let plan = psql_args(args);
-        let variable = |name: &str| self.state().get(name).map(str::to_string);
-        let user = plan
-            .user
-            .or_else(|| variable("PGUSER"))
-            .or_else(|| self.servers.account.clone())
-            .unwrap_or_else(|| "root".to_string());
-        let host = plan
-            .host
-            .or_else(|| variable("PGHOST"))
-            .filter(|h| !h.starts_with('/'));
-        if !self.is_this_host(host.as_deref()) {
-            let host = host.unwrap_or_default();
-            return CommandResult::stderr(
-                2,
-                format!(
-                    "psql: error: connection to server at \"{host}\", port 5432 failed: Connection timed out\n\
-                     \tIs the server running on that host and accepting TCP/IP connections?\n"
-                ),
-            );
-        }
-        if host.is_none() && user == "root" {
-            // The socket trusts whoever asks, and there is no role by root's name.
-            return CommandResult::stderr(
-                2,
-                "psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: FATAL:  role \"root\" does not exist\n",
-            );
-        }
-        let database = plan
-            .database
-            .or_else(|| variable("PGDATABASE"))
-            .unwrap_or_else(|| user.clone());
-        let mut session = match &self.servers.postgres {
-            Some(server) => server.reconnected(&user, &database),
-            None => decoy_pg::Session::new(self.ctx.source_ip, &user, &database, PG_BACKEND),
+        let (mut session, asks) = match self.pg_connect("psql", &plan) {
+            Ok(connected) => connected,
+            Err(refused) => return refused,
         };
+        let user = session.user().to_string();
         let style = Style {
             bare: plan.bare,
             plain: plan.plain,
@@ -762,16 +947,12 @@ impl FakeShell {
         let mut commands = plan.commands;
         if commands.is_empty() {
             if self.can_prompt() {
-                let asks = host.is_some() && !plan.password && variable("PGPASSWORD").is_none();
                 let client = Client::Psql {
                     session,
                     open: String::new(),
                 };
                 if asks {
-                    self.client = Some(Box::new(Client::Password {
-                        prompt: format!("Password for user {user}: "),
-                        then: Box::new(client),
-                    }));
+                    self.ask_password(format!("Password for user {user}: "), client);
                     return CommandResult::silent(0);
                 }
                 self.client = Some(Box::new(client));
@@ -834,7 +1015,7 @@ impl FakeShell {
                 result.append(CommandResult::stderr(u8::from(failed), errors));
             }
         }
-        self.servers.postgres = Some(session);
+        self.keep_postgres(session);
         result
     }
 

@@ -32,6 +32,7 @@ use std::time::Instant;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use sensor_framework::listener::normalize_dual_stack;
+use sensor_framework::returning::Kept;
 use sensor_framework::sanitize_value;
 use sensor_framework::{
     CaptureMemoryBudget, ConnectionBounds, EventEmitter, Uuid, WanResolver, decoy, persona,
@@ -405,10 +406,40 @@ pub struct Session {
     /// The portal's cache, until this session deletes or replaces a key of it. Built when first
     /// asked for: most sessions never look.
     decoy: Option<Vec<(String, String)>>,
+    /// A key was set or deleted, so the next session of this address starts from this one.
+    changed: bool,
     /// The database `SELECT` chose.
     database: u8,
     /// Connection arrived over TLS; stamped on every event as `"tls": true`.
     tls: bool,
+}
+
+/// What a session leaves for the next one of its address ([`sensor_framework::returning`]).
+#[derive(Clone)]
+struct Left {
+    keys: HashMap<Vec<u8>, Vec<u8>>,
+    decoy: Option<Vec<(String, String)>>,
+}
+
+static LEFT: Kept<Left> = Kept::new(256);
+/// A session holding more than this leaves nothing.
+const MAX_LEFT_BYTES: usize = 64 * 1024;
+
+/// Bytes of keys and values.
+fn held(keys: &HashMap<Vec<u8>, Vec<u8>>) -> usize {
+    keys.iter().map(|(k, v)| k.len() + v.len()).sum()
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.changed && self.store_bytes <= MAX_LEFT_BYTES {
+            let left = Left {
+                keys: std::mem::take(&mut self.keys),
+                decoy: self.decoy.take(),
+            };
+            LEFT.put(self.source_ip, &left);
+        }
+    }
 }
 
 /// Distinct keys, and total key+value bytes, one session may hold. A SET that would exceed
@@ -430,15 +461,25 @@ impl Session {
         session_id: Uuid,
         pool: &CaptureMemoryBudget,
     ) -> Self {
+        // What this address's last session left, if the pool has room for it.
+        let mut store_memory = Charge::new(pool, memory::STORE_FLOOR);
+        let (mut keys, mut decoy, mut store_bytes) = (HashMap::new(), None, 0);
+        if let Some(left) = LEFT.get(source_ip) {
+            let bytes = held(&left.keys);
+            if store_memory.set(bytes + left.keys.len() * memory::ENTRY_OVERHEAD) {
+                (keys, decoy, store_bytes) = (left.keys, left.decoy, bytes);
+            }
+        }
         Self {
             source_ip,
             wan_ip,
             session_id,
             authenticated: false,
-            keys: HashMap::new(),
-            store_bytes: 0,
-            store_memory: Charge::new(pool, memory::STORE_FLOOR),
-            decoy: None,
+            keys,
+            store_bytes,
+            store_memory,
+            decoy,
+            changed: false,
             database: 0,
             tls: false,
         }
@@ -656,6 +697,7 @@ impl Session {
             "BGSAVE" => resp::simple_string("Background saving started"),
             "BGREWRITEAOF" => resp::simple_string("Background append only file rewriting started"),
             "FLUSHALL" | "FLUSHDB" => {
+                self.changed = true;
                 self.keys.clear();
                 self.store_bytes = 0;
                 self.store_memory.set(0);
@@ -684,6 +726,7 @@ impl Session {
                         gone += 1;
                     }
                 }
+                self.changed |= gone > 0;
                 self.store_memory
                     .set(self.store_bytes + self.keys.len() * memory::ENTRY_OVERHEAD);
                 integer(gone)
@@ -822,6 +865,7 @@ impl Session {
         }
         self.keys.insert(args[1].to_vec(), args[2].to_vec());
         self.store_bytes = after;
+        self.changed = true;
         (resp::simple_string("OK"), vec![event])
     }
 

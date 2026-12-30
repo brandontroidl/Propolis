@@ -1382,10 +1382,18 @@ impl FakeShell {
 
     // ------------------------------------------------------------------------------- crontab
 
-    /// `crontab [-u USER] { -l | -r | -e | FILE | - }`.
+    /// `crontab [-u USER] { -l | -r | -e | FILE | - }`, setgid `crontab` so that any account can
+    /// reach its own table in the spool.
     pub(super) fn cmd_crontab(&mut self, parts: &[&str]) -> CommandResult {
+        self.join_group(crate::etc::CRONTAB_GID);
+        let result = self.crontab(parts);
+        self.hold_to_account();
+        result
+    }
+
+    fn crontab(&mut self, parts: &[&str]) -> CommandResult {
         let args = parts.get(1..).unwrap_or(&[]);
-        let mut user = "root".to_string();
+        let mut user = self.account_name();
         let mut action: Option<char> = None;
         let mut file: Option<&str> = None;
         let mut iter = args.iter();
@@ -1399,6 +1407,9 @@ impl FakeShell {
                     'l' | 'r' | 'e' => action = Some(flag),
                     'i' => {}
                     'u' => {
+                        if user != "root" {
+                            return CommandResult::stderr(1, "must be privileged to use -u\n");
+                        }
                         if let Some(name) = iter.next() {
                             user = crate::sanitize_value(name, 32);
                         }
@@ -1510,7 +1521,7 @@ impl FakeShell {
     // ---------------------------------------------------------------------------- who and w
 
     /// The session's utmp entry: `(line, login time, host)`. An exec request logs nobody in.
-    fn utmp_entry(&self) -> Option<(&'static str, DateTime<Utc>, String)> {
+    pub(super) fn utmp_entry(&self) -> Option<(&'static str, DateTime<Utc>, String)> {
         if self.context == ShellContext::ExecC {
             return None;
         }

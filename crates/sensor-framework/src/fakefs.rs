@@ -19,13 +19,14 @@
 //! resolves them to a physical path first, so `/bin/busybox` and `/usr/bin/busybox` are one file.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::binaries::{self, BinaryImage};
 use crate::budget::{BudgetError, BudgetLimits, ConnectionBudget, FsCounters};
 use crate::elf_body::ElfBody;
 use crate::etc;
 use crate::persona;
+use crate::returning::Kept;
 
 /// Unix seconds stamped on every baked node (2024-01-01T00:00:00Z). Persona data: invisible until
 /// a `stat` is modeled, and kept a constant so this module never reads the clock.
@@ -489,9 +490,71 @@ struct Persistent {
     attrs: HashMap<String, u32>,
 }
 
+/// A user and the groups it is in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Who {
+    pub uid: u32,
+    /// The primary group first.
+    pub gids: Vec<u32>,
+}
+
+/// The most one address's files may take while it is away: bytes of content in all, bytes of one
+/// file, and paths. A file over them is left out, and is gone when its writer returns.
+const KEPT_BYTES: u64 = 512 * 1024;
+const KEPT_FILE: u64 = 128 * 1024;
+const KEPT_PATHS: usize = 256;
+
+/// What each address last left behind ([`crate::returning`]).
+static LEFT: Kept<Persistent> = Kept::new(32);
+
+/// The written state of one connection, which it leaves for its address's next one when the last
+/// share of it goes, however the connection ended.
+#[derive(Default)]
+struct Written {
+    state: Mutex<Persistent>,
+    /// The address it is kept for, once [`FakeFs::returning`] named one.
+    reader: OnceLock<std::net::IpAddr>,
+}
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        let Some(&reader) = self.reader.get() else {
+            return;
+        };
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let p = &mut state.overlay;
+        if p.nodes.is_empty() && p.tombstones.is_empty() && state.attrs.is_empty() {
+            return;
+        }
+        // Smallest first, so one large payload does not cost the notes and keys beside it.
+        let mut sizes: Vec<(u64, String)> = p
+            .nodes
+            .iter()
+            .map(|(path, node)| (node_owned_bytes(node), path.clone()))
+            .collect();
+        sizes.sort_unstable();
+        let mut held = 0u64;
+        for (n, (size, path)) in sizes.iter().enumerate() {
+            held = held.saturating_add(*size);
+            if n >= KEPT_PATHS || *size > KEPT_FILE || held > KEPT_BYTES {
+                p.nodes.remove(path);
+            }
+        }
+        let mut gone: Vec<String> = p.tombstones.drain().collect();
+        gone.sort_unstable();
+        gone.truncate(KEPT_PATHS);
+        p.tombstones.extend(gone);
+        let mut attrs: Vec<(String, u32)> = state.attrs.drain().collect();
+        attrs.sort_unstable();
+        attrs.truncate(KEPT_PATHS);
+        state.attrs.extend(attrs);
+        LEFT.put(reader, state);
+    }
+}
+
 /// A snapshot of a plausible Linux filesystem, built fresh by `new()` for every session, plus what
 /// the attacker changed. Files an attacker creates (a bare redirection, a download, a `cp`) live
-/// only for the session: loaders probe for a writable directory that way before choosing where
+/// for the session, and with [`FakeFs::returning`] for the same address's next one: loaders probe for a writable directory that way before choosing where
 /// to drop a payload, and the probe must succeed where a real box would let it. The hostname- and
 /// OS-bearing files are sourced from [`crate::persona`] so they cannot contradict the shell's
 /// `uname`, the sensor prompts, or the other sensors' banners.
@@ -499,7 +562,10 @@ pub struct FakeFs {
     snapshot: Arc<Snapshot>,
     /// Written files, removals and `chattr` bits. Shared by every filesystem made with
     /// [`FakeFs::share`], so the channels of one connection see one set of files.
-    persistent: Arc<Mutex<Persistent>>,
+    persistent: Arc<Written>,
+    /// The account whose permissions reads and writes are held to; root unless `su` changed it.
+    /// Per instance: each shell has its own.
+    who: Who,
     /// Charged by every write, so no writer can bypass it. Shared with the other filesystems and
     /// shells on the same connection.
     budget: Arc<ConnectionBudget>,
@@ -614,10 +680,21 @@ impl Builder {
         self.nodes.insert(path.to_string(), Node::symlink(target));
     }
 
-    /// The made-up portal's site and configuration (`crate::portal_files`), each entry listed in
+    /// The host's ordinary files (`crate::host_files`) and the made-up portal's site and
+    /// configuration (`crate::portal_files`), each entry listed in
     /// its directory, and every directory on the way made and listed.
     fn portal(&mut self) {
-        for &(path, content, permissions, (uid, gid)) in crate::portal_files::FILES {
+        for (path, text, permissions) in crate::host_files::made() {
+            let node = Node::regular(Blob::from_bytes(text), MODE_REGULAR | permissions);
+            self.list(path, node);
+        }
+        for (path, target) in crate::host_files::LINKS {
+            self.list(path, Node::symlink(target));
+        }
+        let files = crate::host_files::FILES
+            .iter()
+            .chain(crate::portal_files::FILES);
+        for &(path, content, permissions, (uid, gid)) in files {
             let mut node = match path.strip_suffix('/') {
                 Some(_) => {
                     let mut dir = Node::directory(Vec::new());
@@ -711,7 +788,8 @@ impl FakeFs {
     fn from_snapshot(snapshot: Snapshot) -> Self {
         Self {
             snapshot: Arc::new(snapshot),
-            persistent: Arc::new(Mutex::new(Persistent::default())),
+            persistent: Arc::new(Written::default()),
+            who: Who::default(),
             budget: ConnectionBudget::new(BudgetLimits::default()),
             generated: HashMap::new(),
             planted: Arc::default(),
@@ -727,6 +805,7 @@ impl FakeFs {
         FakeFs {
             snapshot: Arc::clone(&self.snapshot),
             persistent: Arc::clone(&self.persistent),
+            who: Who::default(),
             budget: Arc::clone(&self.budget),
             generated: HashMap::new(),
             planted: Arc::clone(&self.planted),
@@ -771,14 +850,124 @@ impl FakeFs {
         self
     }
 
+    /// This filesystem with what `reader`'s last connection wrote and removed, as far as this
+    /// one's budget has room, and leaving its own changes for the next. Call it once the budget is
+    /// set and before sharing.
+    ///
+    /// A directory the host shipped comes back even if it was removed. A loader that runs
+    /// `rm -rf /tmp` and calls again an hour later must still find somewhere to put its payload.
+    pub fn returning(self, reader: std::net::IpAddr) -> Self {
+        if let Some(left) = LEFT.get(reader) {
+            let mut guard = self.lock();
+            let p = &mut *guard;
+            for path in left.overlay.tombstones {
+                let shipped = self.node_at(p, &path).map(|node| &node.kind);
+                if matches!(shipped, Some(kind) if !matches!(kind, NodeKind::Directory(_))) {
+                    self.budget.charge_node_unchecked();
+                    p.overlay.tombstones.insert(path);
+                }
+            }
+            for (path, node) in left.overlay.nodes {
+                let bytes = node_owned_bytes(&node).saturating_add(path.len() as u64);
+                if self.budget.charge_bytes(bytes).is_ok() && self.budget.charge_node().is_ok() {
+                    p.overlay.nodes.insert(path, node);
+                }
+            }
+            for (path, bits) in left.attrs {
+                if self.budget.charge_node().is_ok() {
+                    p.attrs.insert(path, bits);
+                }
+            }
+        }
+        let _ = self.persistent.reader.set(reader);
+        self
+    }
+
+    /// Hold reads and writes to `who`'s permissions from now on.
+    pub fn set_who(&mut self, who: &Who) {
+        if self.who != *who {
+            self.who = who.clone();
+        }
+    }
+
+    /// Whether the account may not use the live node at `physical` with every one of `bits` (4
+    /// read, 2 write, 1 search or run), or may not pass a directory above it. Nothing is refused
+    /// to root, nor for what is not there.
+    fn denies(&self, p: &Persistent, physical: &str, bits: u32) -> bool {
+        if self.who.uid == 0 {
+            return false;
+        }
+        let refused = |path: &str, bits: u32| {
+            self.node_at(p, path).is_some_and(|node| {
+                let shift = if node.meta.uid == self.who.uid {
+                    6
+                } else if self.who.gids.contains(&node.meta.gid) {
+                    3
+                } else {
+                    0
+                };
+                let symlink = matches!(node.kind, NodeKind::Symlink { .. });
+                !symlink && (node.meta.mode >> shift) & bits != bits
+            })
+        };
+        physical
+            .match_indices('/')
+            .any(|(at, _)| refused(physical.get(..at.max(1)).unwrap_or("/"), 1))
+            || refused(physical, bits)
+    }
+
+    /// [`Self::denies`] for a change to the directory `physical` is in: to make, remove or replace
+    /// the name. In a sticky directory only the owner of a file may remove it.
+    fn denies_entry(&self, p: &Persistent, physical: &str) -> bool {
+        let parent = match physical.rfind('/') {
+            Some(0) | None => "/",
+            Some(at) => physical.get(..at).unwrap_or("/"),
+        };
+        let owner = |path: &str| self.node_at(p, path).map(|node| node.meta);
+        let sticky = matches!(
+            (owner(parent), owner(physical)),
+            (Some(dir), Some(file))
+                if dir.mode & 0o1000 != 0 && dir.uid != self.who.uid && file.uid != self.who.uid
+        );
+        self.denies(p, parent, 3) || (self.who.uid != 0 && sticky)
+    }
+
+    /// Whether the account is refused `path` for `bits`, every link followed.
+    pub fn refuses(&self, path: &str, bits: u32) -> bool {
+        let p = self.lock();
+        self.who.uid != 0
+            && self
+                .resolve(&p, path, true)
+                .is_ok_and(|physical| self.denies(&p, &physical, bits))
+    }
+
+    /// Whether a refused removal of `path` is the sticky directory's doing: the account may write
+    /// to the directory, and the file in it is someone else's.
+    pub fn held_by_sticky(&self, path: &str) -> bool {
+        let parent = path.rfind('/').map_or("/", |at| &path[..at.max(1)]);
+        !self.refuses(parent, 3)
+    }
+
+    /// Whether the account may change the mode of `path`: it owns it, or is root.
+    pub fn owns(&self, path: &str) -> bool {
+        self.who.uid == 0
+            || self
+                .stat(path, true)
+                .is_some_and(|stat| stat.uid == self.who.uid)
+    }
+
     /// Stamp writes with `clock` instead of the system clock. A shell with a fixed clock (a
     /// replay) hands it down so its listings repeat byte for byte.
     pub fn set_clock(&mut self, clock: FsClock) {
         self.clock = clock;
     }
 
-    /// `node` with this filesystem's time as its modification time.
+    /// `node` with this filesystem's time as its modification time, and the account's.
     fn stamped(&self, mut node: Node) -> Node {
+        if self.who.uid != 0 {
+            node.meta.uid = self.who.uid;
+            node.meta.gid = self.who.gids.first().copied().unwrap_or(0);
+        }
         node.meta.mtime = (self.clock)().timestamp();
         node
     }
@@ -809,6 +998,7 @@ impl FakeFs {
     /// the others over one panic.
     fn lock(&self) -> MutexGuard<'_, Persistent> {
         self.persistent
+            .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -961,10 +1151,28 @@ impl FakeFs {
         b.file("/root/.cache/motd.legal-displayed", "");
         b.dir_mode("/root/.ssh", &[], 0o700);
         b.dir("/etc/alternatives", &["awk"]);
+        // Where a persistence script writes first after the spool.
+        b.file("/etc/crontab", etc::CRONTAB);
+        b.file("/etc/cron.d/e2scrub_all", etc::CRON_E2SCRUB);
+        b.dir("/etc/cron.d", &[".placeholder", "e2scrub_all"]);
+        b.file("/etc/cron.d/.placeholder", etc::CRON_PLACEHOLDER);
+        for period in ["hourly", "daily", "weekly", "monthly"] {
+            b.dir(&format!("/etc/cron.{period}"), &[".placeholder"]);
+            b.file(
+                &format!("/etc/cron.{period}/.placeholder"),
+                etc::CRON_PLACEHOLDER,
+            );
+        }
         b.dir(
             "/etc",
             &[
                 "alternatives",
+                "cron.d",
+                "cron.daily",
+                "cron.hourly",
+                "cron.monthly",
+                "cron.weekly",
+                "crontab",
                 "default",
                 "group",
                 "gshadow",
@@ -1557,6 +1765,9 @@ impl FakeFs {
             FsError::NoSuchDirectory(_) => FsError::NoSuchFile,
             other => other,
         })?;
+        if self.denies(&p, &physical, 4) {
+            return Err(FsError::AccessDenied);
+        }
         match self.node_at(&p, &physical).map(|node| &node.kind) {
             Some(NodeKind::Regular(blob)) => Ok(blob.read_range(off, max_len)),
             Some(NodeKind::Device(device)) => Ok(device.read(off, max_len)),
@@ -1573,7 +1784,14 @@ impl FakeFs {
     /// The content and mode of a regular file, for `cp`: cloning the blob shares its pieces.
     pub fn content_and_mode(&self, path: &str) -> Result<(Blob, u32), FsError> {
         let p = self.lock();
-        match self.lookup(&p, path).map(|(_, node)| node) {
+        let found = self.lookup(&p, path);
+        if found
+            .as_ref()
+            .is_some_and(|(physical, _)| self.denies(&p, physical, 4))
+        {
+            return Err(FsError::AccessDenied);
+        }
+        match found.map(|(_, node)| node) {
             Some(Node {
                 kind: NodeKind::Regular(blob),
                 meta,
@@ -1594,6 +1812,9 @@ impl FakeFs {
         let NodeKind::Directory(listing) = &node.kind else {
             return None;
         };
+        if self.denies(&p, &physical, 4) {
+            return None;
+        }
         let prefix = if physical == "/" {
             "/".to_string()
         } else {
@@ -1711,14 +1932,25 @@ impl FakeFs {
         if self.snapshot.is_ro(&physical) {
             return Err(FsError::ReadOnly);
         }
+        let refused = match self.node_at(p, &physical) {
+            Some(_) => self.denies(p, &physical, 2),
+            None => self.denies_entry(p, &physical),
+        };
+        if refused {
+            return Err(FsError::AccessDenied);
+        }
         let mut mode = mode;
+        let mut owner = None;
         match self
             .node_at(p, &physical)
             .map(|node| (&node.kind, node.meta))
         {
             Some((NodeKind::Directory(_), _)) => return Err(FsError::IsADirectory),
             Some((NodeKind::Device(device), _)) => return device.write(),
-            Some((NodeKind::Regular(_), existing)) => mode |= existing.mode & EXEC_BITS,
+            Some((NodeKind::Regular(_), existing)) => {
+                mode |= existing.mode & EXEC_BITS;
+                owner = Some((existing.uid, existing.gid));
+            }
             _ => {}
         }
         let new_bytes = blob.owned_bytes();
@@ -1742,9 +1974,12 @@ impl FakeFs {
             return Err(error.into());
         }
         p.overlay.tombstones.remove(&physical);
-        p.overlay
-            .nodes
-            .insert(physical, self.stamped(Node::regular(blob, mode)));
+        let mut node = self.stamped(Node::regular(blob, mode));
+        // Writing into a file does not change whose it is.
+        if let Some(owner) = owner.filter(|_| self.who.uid != 0) {
+            (node.meta.uid, node.meta.gid) = owner;
+        }
+        p.overlay.nodes.insert(physical, node);
         Ok(())
     }
 
@@ -1763,6 +1998,9 @@ impl FakeFs {
         };
         if self.snapshot.is_ro(&physical) {
             return Err(FsError::ReadOnly);
+        }
+        if self.node_at(p, &physical).is_some() && self.denies_entry(p, &physical) {
+            return Err(FsError::AccessDenied);
         }
         let existing = self.node_at(p, &physical).map(|node| &node.kind);
         let existed = existing.is_some();
@@ -1815,6 +2053,9 @@ impl FakeFs {
         if self.node_at(p, &physical).is_some() {
             return Err(FsError::Exists);
         }
+        if self.denies_entry(p, &physical) {
+            return Err(FsError::AccessDenied);
+        }
         // No live node here, so a tombstone is the only thing that can already own the slot.
         if !p.overlay.tombstones.contains(&physical) {
             let path_bytes = u64::try_from(physical.len()).unwrap_or(u64::MAX);
@@ -1851,6 +2092,9 @@ impl FakeFs {
         }
         if self.node_at(p, &physical).is_some() {
             return Err(FsError::Exists);
+        }
+        if self.denies_entry(p, &physical) {
+            return Err(FsError::AccessDenied);
         }
         if !p.overlay.tombstones.contains(&physical) {
             let held = physical.len().saturating_add(target.len());
@@ -1990,6 +2234,8 @@ pub enum Canonical {
 pub enum FsError {
     /// The parent directory does not exist; carries it for the message.
     NoSuchDirectory(String),
+    /// The account may not read, write or pass it (`EACCES`).
+    AccessDenied,
     /// The path is under a read-only mount (`/system` on the Android device).
     ReadOnly,
     /// `mkdir` on a path that is already there.
@@ -2765,7 +3011,7 @@ mod tests {
 /dev/mqueue:
 /dev/pts: 0 ptmx
 /dev/shm:
-/etc: alternatives default group gshadow hostname hosts mtab mysql netplan nginx os-release passwd php postgresql redis resolv.conf shadow systemd
+/etc: alternatives apt bash.bashrc cron.d cron.daily cron.hourly cron.monthly cron.weekly crontab debian_version default environment fstab group gshadow host.conf hostname hosts init.d issue issue.net ld.so.conf ld.so.conf.d localtime login.defs lsb-release machine-id modules mtab mysql netplan nginx nsswitch.conf os-release pam.d passwd php postgresql profile profile.d redis resolv.conf shadow shells ssh sudoers sudoers.d sysctl.conf sysctl.d systemd timezone
 /etc/systemd: system user
 /etc/systemd/system: getty.target.wants graphical.target.wants multi-user.target.wants redis.service sshd.service sysinit.target.wants syslog.service
 /etc/systemd/system/sysinit.target.wants: apparmor.service blk-availability.service keyboard-setup.service lvm2-monitor.service multipathd.service systemd-timesyncd.service
@@ -2880,9 +3126,22 @@ selinuxfs /sys/fs/selinux selinuxfs rw,relatime 0 0
         assert_eq!(
             fs.list_dir("/proc"),
             Some(
-                ["cpuinfo", "meminfo", "mounts", "self", "version"]
-                    .map(String::from)
-                    .to_vec()
+                [
+                    "cmdline",
+                    "cpuinfo",
+                    "devices",
+                    "filesystems",
+                    "meminfo",
+                    "modules",
+                    "mounts",
+                    "partitions",
+                    "self",
+                    "swaps",
+                    "sys",
+                    "version"
+                ]
+                .map(String::from)
+                .to_vec()
             )
         );
     }

@@ -895,6 +895,13 @@ impl FakeShell {
         }
         for dir in dirs {
             let logical = self.resolve_logical(dir);
+            if self.fs.refuses(&logical, 4) {
+                let line = format!("ls: cannot open directory '{dir}': Permission denied\n");
+                if !self.push_paid(&mut errors, &line) {
+                    return stopped();
+                }
+                continue;
+            }
             let mut names = self.fs.list_dir(&logical).unwrap_or_default();
             // Reading a directory costs its names, however many times an operand names it.
             let listed = names.iter().fold(0usize, |sum, name| {

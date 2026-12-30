@@ -6,6 +6,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use sensor_framework::decoy_pg::{self, Block, Column, Failure, Reply, Row, Session, type_oid};
 use sensor_framework::listener::normalize_dual_stack;
+use sensor_framework::returning;
 use sensor_framework::sanitize_value;
 use sensor_framework::{
     ConnectionBounds, EventEmitter, MaybeTlsStream, TlsServer, Uuid, WanResolver,
@@ -202,7 +203,11 @@ pub async fn handle_connection(
 
     // 5. Query loop: record every statement as a command event and answer it from the made-up
     // database (`sensor_framework::decoy_pg`), then go back to ReadyForQuery.
-    let mut session = Session::new(source_ip, &username, &database, pid);
+    let mut session = match returning::POSTGRES.get(source_ip) {
+        Some(left) => left.reconnected(&username, &database),
+        None => Session::new(source_ip, &username, &database, pid),
+    };
+    let mut kept = session.changes();
     let mut total_read: u64 = 0;
     let mut messages = 0usize;
     // Extended-protocol error state: after an error a real server discards everything until the
@@ -412,6 +417,12 @@ pub async fn handle_connection(
             }
             // Flush: every reply is written as it is made, so nothing is pending.
             _ => {}
+        }
+        // Kept before the reply: a client that has read it may be back at once.
+        let now = session.changes();
+        if now.is_some() && now != kept {
+            returning::POSTGRES.put(source_ip, &session);
+            kept = now;
         }
         if !reply.is_empty() && write_flush(&mut stream, &reply).await.is_err() {
             return;

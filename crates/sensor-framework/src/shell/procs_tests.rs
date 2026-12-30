@@ -536,7 +536,7 @@ fn the_directory_lists_the_nodes_and_proc_lists_the_pids() {
     let me = pid_of_shell(&mut sh);
     assert_eq!(
         out(&mut sh, "ls /proc/1"),
-        "cmdline  comm  cwd  exe  mountinfo  mounts  stat  status\n"
+        "cgroup  cmdline  comm  cwd  exe  mountinfo  mounts  stat  status\n"
     );
     let listing = out(&mut sh, "ls /proc");
     // The kernel's own files and `/proc/net` sit beside the pid directories.
@@ -1362,13 +1362,19 @@ fn the_process_model_touches_no_host_file_starts_no_process_and_opens_no_socket(
             .filter(|line| line.contains(banned))
             .collect();
         // `/proc/self/mounts` and `mountinfo` are read from the modeled filesystem, which is not
-        // the host's, and `/proc/self/{rel}` and `/proc/self/status` are the keys of nodes this
+        // the host's, and `/proc/self/{rel}`, `status`, `cgroup` and `comm` are the keys of nodes this
         // module hands that filesystem; no other use of that path may appear.
         let allowed = banned == "/proc/self/"
             && hits.iter().all(|line| {
-                ["/proc/self/mount", "/proc/self/{rel}", "/proc/self/status"]
-                    .iter()
-                    .any(|ok| line.contains(ok))
+                [
+                    "/proc/self/mount",
+                    "/proc/self/{rel}",
+                    "/proc/self/status",
+                    "/proc/self/cgroup",
+                    "/proc/self/comm",
+                ]
+                .iter()
+                .any(|ok| line.contains(ok))
             });
         assert!(hits.is_empty() || allowed, "{banned}: {hits:?}");
     }
@@ -1635,11 +1641,11 @@ fn proc_self_fd_lists_the_three_standard_descriptors_as_links_to_the_tty() {
     assert_eq!(out(&mut sh, "ls /proc/self/fd"), "0  1  2\n");
     assert_eq!(
         out(&mut sh, "ls /proc/self"),
-        "fd  maps  mountinfo  mounts  status\n"
+        "cgroup  comm  fd  maps  mountinfo  mounts  net  status\n"
     );
     assert_eq!(
         out(&mut sh, &format!("ls /proc/{me}")),
-        "cmdline  comm  cwd  exe  fd  maps  mountinfo  mounts  stat  status\n"
+        "cgroup  cmdline  comm  cwd  exe  fd  maps  mountinfo  mounts  stat  status\n"
     );
     for fd in 0..3 {
         assert_eq!(

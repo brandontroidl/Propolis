@@ -66,7 +66,13 @@ impl FakeShell {
             ),
         };
         let target = self.resolve_logical(&typed);
-        if self.fs.is_dir(&target) {
+        self.hold_to_account();
+        if self.fs.is_dir(&target) && self.fs.refuses(&target, 1) {
+            CommandResult::stderr(
+                1,
+                self.shell_error(format_args!("cd: {typed}: Permission denied")),
+            )
+        } else if self.fs.is_dir(&target) {
             let out = if announce {
                 format!("{target}\n")
             } else {

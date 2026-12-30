@@ -173,8 +173,11 @@ pub async fn handle_connection<S>(
         protocol_label: PROTOCOL_LABEL.to_string(),
         session_id: Some(session_id),
     };
-    let shell =
-        FakeShell::new(FakeFs::new().with_canaries(source_ip), ctx).with_budget(budget.clone());
+    let fs = FakeFs::new()
+        .with_canaries(source_ip)
+        .with_budget(budget.clone())
+        .returning(source_ip);
+    let shell = FakeShell::new(fs, ctx).with_budget(budget.clone());
 
     if write_telnet_data(
         &mut stream,

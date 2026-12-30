@@ -178,7 +178,10 @@ mod quoting_and_expansion {
     #[test]
     fn globs_match_the_fake_filesystem_and_keep_the_pattern_when_nothing_matches() {
         let mut sh = shell();
-        assert_eq!(run(&mut sh, "cd /etc; echo host*"), "hostname hosts\n");
+        assert_eq!(
+            run(&mut sh, "cd /etc; echo host*"),
+            "host.conf hostname hosts\n"
+        );
         assert_eq!(run(&mut sh, "echo /etc/h?sts"), "/etc/hosts\n");
         assert_eq!(run(&mut sh, "echo [ho]*s"), "hosts\n");
         assert_eq!(run(&mut sh, "echo nomatch_q*"), "nomatch_q*\n");
@@ -658,7 +661,7 @@ mod compound_commands {
         );
         assert_eq!(
             run(&mut sh, "cd /etc; for f in host*; do echo [$f]; done"),
-            "[hostname]\n[hosts]\n"
+            "[host.conf]\n[hostname]\n[hosts]\n"
         );
         assert_eq!(run(&mut sh, "for i in; do echo x; done; echo $?"), "0\n");
         assert_eq!(run(&mut sh, "for i in a b; do :; done; echo $i"), "b\n");

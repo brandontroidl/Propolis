@@ -34,11 +34,13 @@ impl FakeShell {
         &mut self,
         boot: DateTime<Utc>,
         now: DateTime<Utc>,
+        sshd: Option<u32>,
     ) -> HashMap<String, Node> {
         let key = (boot.timestamp(), now.timestamp().div_euclid(3600));
         if self.live_files.made_for != Some(key) {
             let mut files = data_files(self.ctx.source_ip, boot, now);
             files.extend(logs(boot, now));
+            files.extend(self.system_logs(boot, now, sshd));
             self.live_files.nodes = files
                 .into_iter()
                 .map(|(path, blob, permissions, (uid, gid), at)| {
@@ -52,6 +54,52 @@ impl FakeShell {
             self.live_files.made_for = Some(key);
         }
         self.live_files.nodes.iter().cloned().collect()
+    }
+
+    /// `syslog` and `auth.log` since they were last rotated, on Sunday: cron's hourly job, and
+    /// the login that opened this session.
+    fn system_logs(&self, boot: DateTime<Utc>, now: DateTime<Utc>, sshd: Option<u32>) -> Vec<Live> {
+        let host = &self.hostname;
+        let (mut system, mut auth) = (String::new(), String::new());
+        let hour = now.timestamp().div_euclid(3600);
+        let mut last = boot;
+        let days = i64::from(chrono::Datelike::weekday(&now).num_days_from_sunday());
+        let since = (now - Duration::days(days)).date_naive();
+        for n in hour.saturating_sub(24 * 7)..=hour {
+            let at = DateTime::from_timestamp(n.saturating_mul(3600).saturating_add(1021), 0);
+            let Some(at) = at.filter(|at| *at > boot && *at <= now && at.date_naive() >= since)
+            else {
+                continue;
+            };
+            let when = at.format("%b %e %H:%M:%S");
+            let pid = 1_200 + decoy::pick("cron-pid", n.unsigned_abs()) % 900;
+            system.push_str(&format!(
+                "{when} {host} CRON[{}]: (root) CMD (   cd / && run-parts --report /etc/cron.hourly)\n",
+                pid + 1
+            ));
+            auth.push_str(&format!(
+                "{when} {host} CRON[{pid}]: pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)\n\
+                 {when} {host} CRON[{pid}]: pam_unix(cron:session): session closed for user root\n"
+            ));
+            last = at;
+        }
+        let mut written = last;
+        if let Some(pid) = sshd {
+            written = self.session_time();
+            let when = written.format("%b %e %H:%M:%S");
+            auth.push_str(&format!(
+                "{when} {host} sshd[{pid}]: Accepted password for root from {} port {} ssh2\n\
+                 {when} {host} sshd[{pid}]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)\n",
+                self.ctx.source_ip,
+                self.client_port()
+            ));
+        }
+        let log = |name: &str, text: String, at| -> Live {
+            let path = format!("/var/log/{name}");
+            // Written by rsyslog, uid 104.
+            (path, Blob::from_bytes(text), 0o640, (104, ADM_GID), at)
+        };
+        vec![log("syslog", system, last), log("auth.log", auth, written)]
     }
 }
 

@@ -56,6 +56,7 @@ use crate::held_input::StdinCaptures;
 use crate::persona;
 use crate::{sanitize_value, to_hex_bounded};
 
+mod account;
 mod admin;
 mod alias;
 mod android;
@@ -105,6 +106,7 @@ mod readlink;
 mod regex;
 mod registry;
 mod shopt;
+mod sysinfo;
 mod sysres;
 mod test_builtin;
 mod textproc;
@@ -925,14 +927,22 @@ impl FakeShell {
         match (self.context, self.active_level()) {
             (ShellContext::ExecC, _) => String::new(),
             (_, ShellLevel::Bash { .. }) => {
-                let display = match cwd.strip_prefix("/root") {
+                let account = self.state().account.as_deref();
+                let home = account.map_or("/root", |a| a.home.as_str());
+                let (name, mark) = account
+                    .filter(|a| a.uid != 0)
+                    .map_or(("root", '#'), |a| (a.name.as_str(), '$'));
+                let display = match cwd.strip_prefix(home) {
                     Some("") => "~".to_string(),
                     Some(rest) if rest.starts_with('/') => format!("~{rest}"),
                     _ => cwd.to_string(),
                 };
-                format!("root@{}:{display}# ", self.hostname)
+                format!("{name}@{}:{display}{mark} ", self.hostname)
             }
-            (_, ShellLevel::Dash { .. }) => "# ".to_string(),
+            (_, ShellLevel::Dash { .. }) => match self.state().account.as_deref() {
+                Some(account) if account.uid != 0 => "$ ".to_string(),
+                _ => "# ".to_string(),
+            },
             (_, ShellLevel::AndroidMksh) => persona::android_root_prompt(cwd),
         }
     }
@@ -1617,7 +1627,11 @@ impl FakeShell {
             stopped.stop_line = true;
             return stopped;
         }
+        self.hold_to_account();
         let (id, handler) = self.resolve(parts);
+        if let Some(refusal) = self.needs_root(parts) {
+            return refusal;
+        }
         if let Some(handler) = handler {
             if Registry::builtin().kind(command_basename(parts[0]), self)
                 == Some(registry::CommandKind::External)
@@ -1661,18 +1675,6 @@ impl FakeShell {
 
     fn builtin_uname(&mut self, parts: &[&str]) -> CommandResult {
         CommandResult::stdout(cmd_uname(parts, self.flavor))
-    }
-
-    fn builtin_id(&mut self, _parts: &[&str]) -> CommandResult {
-        CommandResult::stdout(
-            "uid=0(root) gid=0(root) groups=0(root)\n"
-                .as_bytes()
-                .to_vec(),
-        )
-    }
-
-    fn builtin_whoami(&mut self, _parts: &[&str]) -> CommandResult {
-        CommandResult::stdout(b"root\n".to_vec())
     }
 
     fn builtin_pwd(&mut self, _parts: &[&str]) -> CommandResult {
@@ -1811,6 +1813,17 @@ impl FakeShell {
                 result.status = 1;
                 continue;
             }
+            if !self.fs.owns(&path) {
+                let complaint = CommandResult::stderr(
+                    1,
+                    format!("chmod: changing permissions of '{target}': Operation not permitted\n"),
+                );
+                if !self.append_paid(&mut result, complaint) {
+                    return texttools::stopped();
+                }
+                result.status = 1;
+                continue;
+            }
             if grants {
                 self.traced_mark_executable(&path);
                 // An echo loader marks its assembled file executable once the last chunk is in.
@@ -1856,29 +1869,6 @@ impl FakeShell {
                 )
             }
         }
-    }
-
-    /// Already root on this box, so `su` (and `su -`, `su root`) opens another bash
-    /// silently. It is still a real nested level: one `exit` returns to the caller.
-    fn builtin_su(&mut self, parts: &[&str]) -> CommandResult {
-        let mut words = parts.iter().skip(1).copied();
-        let mut command = None;
-        while let Some(word) = words.next() {
-            match word {
-                "-c" | "--command" => command = words.next(),
-                _ if word.starts_with('-') => {}
-                account => self.servers.account = Some(account.to_string()),
-            }
-        }
-        if let Some(command) = command {
-            return self.dispatch(&["sh", "-c", command]);
-        }
-        let level = match self.active_level() {
-            ShellLevel::AndroidMksh => ShellLevel::AndroidMksh,
-            _ => ShellLevel::Bash { login: false },
-        };
-        self.push_level(level);
-        CommandResult::silent(0)
     }
 
     /// A token with a slash names a path, and bash answers for the path, not for PATH:
@@ -2513,8 +2503,12 @@ impl FakeShell {
                     Ok(false) => Some(format!(
                         "rm: cannot remove '{target}': No such file or directory\n"
                     )),
-                    Err(_) => Some(format!(
-                        "rm: cannot remove '{target}': Read-only file system\n"
+                    Err(FsError::AccessDenied) if self.fs.held_by_sticky(&path) => Some(format!(
+                        "rm: cannot remove '{target}': Operation not permitted\n"
+                    )),
+                    Err(error) => Some(format!(
+                        "rm: cannot remove '{target}': {}\n",
+                        budget_refusal_text(&error).unwrap_or("Read-only file system")
                     )),
                 }
             };
@@ -2761,6 +2755,7 @@ fn budget_refusal_text(error: &FsError) -> Option<&'static str> {
         FsError::NoSpace => Some("No space left on device"),
         FsError::FileTooLarge => Some("File too large"),
         FsError::NameTooLong => Some("File name too long"),
+        FsError::AccessDenied => Some("Permission denied"),
         _ => None,
     }
 }
@@ -3783,6 +3778,8 @@ mod binview_tests;
 mod budget_tests;
 
 #[cfg(test)]
+mod account_tests;
+#[cfg(test)]
 mod busybox_tests;
 #[cfg(test)]
 mod classify_tests;
@@ -3836,6 +3833,8 @@ mod readlink_tests;
 mod reply_tests;
 #[cfg(test)]
 mod stdin_tests;
+#[cfg(test)]
+mod sysinfo_tests;
 #[cfg(test)]
 mod sysres_tests;
 #[cfg(test)]

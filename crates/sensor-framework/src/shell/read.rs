@@ -81,6 +81,7 @@ fn window(bytes: Vec<u8>, off: u64, limit: u64) -> Vec<u8> {
 pub(super) fn errno_text(error: &FsError) -> &'static str {
     match error {
         FsError::IsADirectory => "Is a directory",
+        FsError::AccessDenied => "Permission denied",
         _ => "No such file or directory",
     }
 }

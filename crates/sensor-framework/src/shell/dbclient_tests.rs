@@ -383,3 +383,52 @@ fn the_servers_files_and_logs_are_live() {
     out(&mut sh, "rm -f /var/lib/mysql/ibdata1");
     assert!(!out(&mut sh, "ls /var/lib/mysql").contains("ibdata1"));
 }
+#[test]
+fn pg_dump_writes_the_database_psql_shows() {
+    let mut sh = shell();
+    let whole = out(&mut sh, "pg_dump -U postgres portal");
+    assert!(
+        whole.starts_with(
+            "--\n-- PostgreSQL database dump\n--\n\n-- Dumped from database version 14.13"
+        ),
+        "{whole}"
+    );
+    assert!(
+        whole.contains("CREATE TABLE public.users (\n    id integer NOT NULL,\n"),
+        "{whole}"
+    );
+    assert!(whole.ends_with("-- PostgreSQL database dump complete\n--\n\n"));
+    let copied = whole
+        .split("COPY public.users ")
+        .nth(1)
+        .and_then(|rest| rest.split("\n\\.\n").next())
+        .unwrap();
+    assert_eq!(copied.lines().count(), 13, "a header and twelve rows");
+
+    let schema = out(&mut sh, "pg_dump -s -t users -U postgres portal");
+    assert_eq!(schema.matches("CREATE TABLE").count(), 1);
+    assert!(!schema.contains("COPY "));
+    // To a file, and of what the session has changed.
+    out(&mut sh, "psql -U postgres portal -c 'drop table orders'");
+    assert_eq!(
+        out(
+            &mut sh,
+            "pg_dump -U postgres -f /tmp/p.sql portal; grep -c '^COPY' /tmp/p.sql"
+        ),
+        "2\n"
+    );
+    assert!(out(&mut sh, "pg_dump portal").contains("role \"root\" does not exist"));
+    let all = out(&mut sh, "pg_dumpall -U postgres");
+    assert!(all.contains("ALTER ROLE postgres WITH SUPERUSER"));
+    assert!(all.contains("\\connect portal"));
+}
+
+#[test]
+fn a_rolled_back_drop_did_not_happen() {
+    let mut sh = shell();
+    let count = out(
+        &mut sh,
+        "psql -U postgres portal -Atc 'begin; drop table users; rollback; select count(*) from users'",
+    );
+    assert!(count.ends_with("\n12\n"), "{count}");
+}

@@ -455,6 +455,7 @@ impl FakeShell {
 
     /// Names matching a field's pattern, sorted; empty when none match.
     fn glob(&mut self, field: &Field) -> Result<Vec<String>, ExpandError> {
+        self.hold_to_account();
         let absolute = field.chars.first().is_some_and(|(c, _)| *c == '/');
         let mut segments: Vec<Vec<(char, bool)>> = vec![Vec::new()];
         for &(c, quoted) in &field.chars {

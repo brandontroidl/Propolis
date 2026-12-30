@@ -279,6 +279,11 @@ impl Session {
         }
     }
 
+    /// Changes whenever a statement changes what a later connection would find.
+    pub fn changes(&self) -> (usize, usize, usize) {
+        (self.dropped.len(), self.emptied.len(), self.created.len())
+    }
+
     /// The server as this connection left it, to a new one of `user`'s.
     pub fn reconnected(&self, user: &str) -> Self {
         Self {

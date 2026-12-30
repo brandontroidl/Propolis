@@ -168,6 +168,14 @@ pub enum HandlerId {
     Hostname,
     Arch,
     Nproc,
+    Lscpu,
+    Lsblk,
+    Lsmod,
+    Last,
+    Sysctl,
+    LsbRelease,
+    Hostnamectl,
+    DetectVirt,
     Date,
     Uptime,
     /// `free`, `df` and `du`: figures read from the modeled `/proc/meminfo`, mount table and tree.
@@ -212,6 +220,7 @@ pub enum HandlerId {
     Mysqldump,
     RedisCli,
     Psql,
+    PgDump,
     PortalServer,
     /// `who` and `w`: the session's own login, from the process table.
     Who,
@@ -295,6 +304,7 @@ pub enum FsDenied {
     NoSpace,
     FileTooLarge,
     NameTooLong,
+    AccessDenied,
 }
 
 impl From<&crate::fakefs::FsError> for FsDenied {
@@ -303,6 +313,7 @@ impl From<&crate::fakefs::FsError> for FsDenied {
         match error {
             FsError::NoSuchDirectory(_) => Self::NoSuchDirectory,
             FsError::ReadOnly => Self::ReadOnly,
+            FsError::AccessDenied => Self::AccessDenied,
             FsError::Exists => Self::Exists,
             FsError::NoSuchFile => Self::NoSuchFile,
             FsError::IsADirectory => Self::IsADirectory,

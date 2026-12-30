@@ -735,8 +735,10 @@ pub async fn handle_connection(
     // instead of each holding a full one. It carries the sensor's per-source command-event budget.
     let budget = ConnectionBudget::with_command_gate(limits_from(&bounds), command_events);
     // The connection's one filesystem: each shell stream opens a share of it, so a file written on
-    // one stream is readable on the next and a new connection starts clean.
-    let base_fs = FakeFs::android().with_budget(budget.clone());
+    // one stream is readable on the next, and the address's next connection finds it.
+    let base_fs = FakeFs::android()
+        .with_budget(budget.clone())
+        .returning(source_ip);
     // What shell commands read from their streams, captured once per distinct body and submitted
     // when this session's future goes, cancelled or not.
     let stdin_captures = StdinCaptures::new(

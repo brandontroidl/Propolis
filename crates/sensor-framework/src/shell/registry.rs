@@ -77,6 +77,7 @@ impl Registry {
         super::exec::register(&mut registry);
         super::timing::register(&mut registry);
         super::read::register(&mut registry);
+        super::account::register(&mut registry);
         super::dbclient::register(&mut registry);
         super::dd::register(&mut registry);
         super::readlink::register(&mut registry);
@@ -107,6 +108,7 @@ impl Registry {
         super::admin::register(&mut registry);
         super::pkg::register(&mut registry);
         super::hw::register(&mut registry);
+        super::sysinfo::register(&mut registry);
         super::netclient::register(&mut registry);
         register_nodes(&mut registry);
         registry
@@ -269,8 +271,6 @@ fn register_nodes(r: &mut Registry) {
 
 fn register_core(r: &mut Registry) {
     r.register("uname", HandlerId::Uname, FakeShell::builtin_uname);
-    r.register("id", HandlerId::Id, FakeShell::builtin_id);
-    r.register("whoami", HandlerId::Whoami, FakeShell::builtin_whoami);
     r.register_builtin("pwd", HandlerId::Pwd, FakeShell::builtin_pwd);
     r.register_builtin("echo", HandlerId::Echo, FakeShell::builtin_echo);
     r.register("ls", HandlerId::Ls, FakeShell::cmd_ls);
@@ -327,7 +327,6 @@ fn register_core(r: &mut Registry) {
     r.register("mkdir", HandlerId::Mkdir, FakeShell::cmd_mkdir);
     r.register("sleep", HandlerId::Sleep, FakeShell::builtin_sleep);
     r.register_builtin("cd", HandlerId::Cd, FakeShell::builtin_cd);
-    r.register("su", HandlerId::Su, FakeShell::builtin_su);
     r.register_builtin("exit", HandlerId::Exit, FakeShell::builtin_exit);
     // Only bash has `logout`; the shells without it answer with their not-found reply.
     r.register_builtin_if(

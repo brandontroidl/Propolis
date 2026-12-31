@@ -1642,6 +1642,32 @@ fn a_missing_binary_fails_and_role_specific_binaries_are_exempt_without_their_un
     assert_eq!(fx.run(&[]).code, 2);
 }
 
+/// `upgrade.sh` skips the binaries of another role, so telling the operator to run it for one of
+/// them would be advice that never clears the warning.
+#[test]
+fn a_binary_left_from_before_the_host_had_a_role_is_not_a_failed_install() {
+    for (role, left) in [("control-plane", "shipper"), ("collector", "gateway")] {
+        let fx = Fx::new();
+        fx.write(&format!("build/{left}"), "new build");
+        let differs = |fx: &Fx| {
+            finding_messages(&fx.json())
+                .join("\n")
+                .contains("installed binaries differ from the build")
+        };
+        assert!(differs(&fx), "with no role every binary counts");
+        fx.write("etc/role", &format!("{role}\n"));
+        assert!(!differs(&fx), "{role} does not use {left}");
+        let table = fx.run(&[]).out;
+        assert!(
+            table.contains(&format!("not used by role {role}: ")) && table.contains(left),
+            "{table}"
+        );
+        // One it does use still counts.
+        fx.write("build/sensor-ssh", "new build");
+        assert!(differs(&fx));
+    }
+}
+
 #[test]
 fn an_installed_binary_that_differs_from_the_build_warns() {
     let fx = Fx::new();

@@ -1904,13 +1904,21 @@ json_field() {
 }
 
 check_binaries() {
-    local b missing=() differ=() worst=ok text n=0 unit
+    local b missing=() differ=() unused=() worst=ok text n=0 unit role=""
+    if [ -r "$ENV_DIR/role" ]; then role="$(tr -d '[:space:]' < "$ENV_DIR/role")"; fi
     if [ "${#INSTALL_BINS[@]}" -eq 0 ]; then
         global binaries unknown "cannot read INSTALL_BINS from $SCRIPT_DIR/upgrade.sh"
         limit "binary list unreadable: $SCRIPT_DIR/upgrade.sh has no INSTALL_BINS line"
         return 0
     fi
     for b in "${INSTALL_BINS[@]}"; do
+        case "$role:$b" in
+            control-plane:shipper | collector:propolis | collector:gateway)
+                # upgrade.sh does not install it for this role, so a copy here is left from before.
+                if [ -e "$BIN_DIR/$b" ]; then unused+=("$b"); fi
+                continue
+                ;;
+        esac
         if [ ! -x "$BIN_DIR/$b" ]; then
             case "$b" in
                 gateway | shipper)
@@ -1930,6 +1938,9 @@ check_binaries() {
         fi
     done
     text="$n installed"
+    if [ "${#unused[@]}" -gt 0 ]; then
+        text="$text, not used by role $role: ${unused[*]}"
+    fi
     if [ "${#missing[@]}" -gt 0 ]; then
         worst=fail
         text="$text, MISSING: ${missing[*]}"

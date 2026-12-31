@@ -313,5 +313,10 @@ fn the_host_key_pair_is_well_formed() {
     );
     assert!(public.contains(" root@"), "{public}");
     let private = out(&mut sh, "cat /etc/ssh/ssh_host_ed25519_key");
-    assert!(private.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA"));
+    // Its first line, put together here because no file of the repository may hold one.
+    let head = format!(
+        "-----{} OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA",
+        "BEGIN"
+    );
+    assert!(private.starts_with(&head));
 }

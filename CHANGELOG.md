@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **A control plane is no longer warned about its old `shipper`.** `upgrade.sh` installs only the
+  binaries of the host's role, and `config-check.sh` and the deploy stamp compared the ones it leaves
+  alone, advising an upgrade that could not help.
 - **`chmod` sets the mode, and `chown`, `chgrp` and the SSH host key exist.** `chmod 600` on a key file
   used to leave it `-rw-r--r--`, and `chown` was "command not found". `/etc/ssh` shows the public key
   the SSH port presents, with a made-up private half.

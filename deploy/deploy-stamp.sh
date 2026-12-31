@@ -152,6 +152,11 @@ SHIPPER_INSTALLED_SHA="$(installed_sha "$BIN_DIR/shipper")"
 # build still names a real commit prefix, and this check is about WHICH commit.
 warn_on_mismatch() {
     local bin="$1" sha="$2"
+    # upgrade.sh installs only its role's binaries. One left from before the box had a role is not
+    # replaced, and nothing runs it.
+    case "${PROPOLIS_ROLE:-}:${bin##*/}" in
+        control-plane:shipper | collector:propolis | collector:gateway) return 0 ;;
+    esac
     { [ -n "$sha" ] && [ -n "$HEAD_SHA" ]; } || return 0
     case "$HEAD_SHA" in
         "${sha%+dirty}"*) return 0 ;;

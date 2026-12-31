@@ -1490,6 +1490,35 @@ fn deploy_stamp_warns_when_the_installed_binary_is_not_the_commit_that_was_built
     );
 }
 
+/// A control plane keeps the `shipper` of its single-host days: nothing runs it and `upgrade.sh`
+/// does not replace it, so its age is no failed install.
+#[test]
+fn deploy_stamp_says_nothing_of_a_binary_the_role_does_not_use() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fixture_repo(&repo);
+    let bin_dir = tmp.path().join("bin");
+    write_fake_installed_binary(
+        &bin_dir,
+        "shipper",
+        "shipper 0.3.0 (0123456789ab, built 2026-09-09T00:00:00Z)",
+    );
+    let warned = |role: &str| {
+        let output = std::process::Command::new(DEPLOY_STAMP)
+            .arg(&repo)
+            .arg(tmp.path().join("deploy-stamp.json"))
+            .arg(&bin_dir)
+            .env("PROPOLIS_ROLE", role)
+            .fenced_output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stderr).contains("warning")
+    };
+    assert!(!warned("control-plane"));
+    assert!(warned("collector"));
+    assert!(warned("single"));
+}
+
 /// The stamp is world-readable and the origin URL is what `upgrade.sh` pins the next pull to, so
 /// it is recorded without the userinfo an https remote can carry (a token), and a checkout with no
 /// origin records the empty string rather than failing the deploy.

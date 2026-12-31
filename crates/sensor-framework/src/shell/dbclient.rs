@@ -337,21 +337,21 @@ impl FakeShell {
 
     fn keep_mysql(&mut self, server: Session) {
         if server.changes() != (0, 0, 0) {
-            returning::MYSQL.put(self.ctx.source_ip, &server);
+            returning::keep_mysql(self.ctx.source_ip, &server);
         }
         self.servers.mysql = Some(server);
     }
 
     fn keep_postgres(&mut self, server: decoy_pg::Session) {
         if server.changes().is_some_and(|n| n > 0) {
-            returning::POSTGRES.put(self.ctx.source_ip, &server);
+            returning::keep_postgres(self.ctx.source_ip, &server);
         }
         self.servers.postgres = Some(server);
     }
 
     fn keep_redis(&mut self, keys: Vec<(String, String)>) {
         if keys != decoy::cache(self.ctx.source_ip) {
-            returning::REDIS_CLI.put(self.ctx.source_ip, &keys);
+            returning::keep_redis(self.ctx.source_ip, &keys);
         }
         self.servers.redis = Some(keys);
     }
@@ -368,7 +368,7 @@ impl FakeShell {
     fn mysql_session(&self, plan: &MysqlArgs) -> Session {
         // `/root/.my.cnf` names the user when the command does not.
         let user = plan.user.as_deref().unwrap_or("root");
-        let kept = returning::MYSQL.get(self.ctx.source_ip);
+        let kept = returning::left_mysql(self.ctx.source_ip);
         match kept.as_ref().or(self.servers.mysql.as_ref()) {
             Some(server) => server.reconnected(user),
             None => Session::new(self.ctx.source_ip, user, MYSQL_CONNECTION),
@@ -544,8 +544,7 @@ impl FakeShell {
                 ),
             );
         }
-        let mut keys = returning::REDIS_CLI
-            .get(self.ctx.source_ip)
+        let mut keys = returning::left_redis(self.ctx.source_ip)
             .or_else(|| self.servers.redis.clone())
             .unwrap_or_else(|| decoy::cache(self.ctx.source_ip));
         let tty = self.stdout_is_terminal();
@@ -806,7 +805,7 @@ impl FakeShell {
             .or_else(|| variable("PGDATABASE"))
             .unwrap_or_else(|| user.clone());
         let asks = host.is_some() && !plan.password && variable("PGPASSWORD").is_none();
-        let kept = returning::POSTGRES.get(self.ctx.source_ip);
+        let kept = returning::left_postgres(self.ctx.source_ip);
         let session = match kept.as_ref().or(self.servers.postgres.as_ref()) {
             Some(server) => server.reconnected(&user, &database),
             None => decoy_pg::Session::new(self.ctx.source_ip, &user, &database, PG_BACKEND),

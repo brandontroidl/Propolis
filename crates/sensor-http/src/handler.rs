@@ -9,11 +9,13 @@ use tokio::time::Instant;
 use sensor_framework::canary;
 use sensor_framework::listener::normalize_dual_stack;
 use sensor_framework::session_memory::{self, AccountRef};
+use sensor_framework::shared::{Visit, log_text};
 use sensor_framework::{ConnectionBounds, EventEmitter, Uuid, WanResolver};
 
 use crate::event::{MAX_BODY_CAPTURE, RequestFacts, connection_event, request_event};
 use crate::portal;
 use crate::proxy::TrustedProxies;
+use crate::redact;
 
 const MAX_REQUEST_LINE_LEN: usize = 8192;
 /// The request line and header lines together, their ending blank line included. A block that has
@@ -203,6 +205,9 @@ pub async fn handle_connection<S>(
                 None => build_response(&request.method(), &request.path(), source_ip),
             })
         };
+        if let Some(response) = &response {
+            sensor_framework::shared::visited(source_ip, &logged(&request, response));
+        }
         // The header block and the body are in the event now; they are not held while it is
         // written or the reply is sent.
         drop(request);
@@ -218,6 +223,37 @@ pub async fn handle_connection<S>(
         // Over TLS this sends close_notify as nginx does; without it a real client logs an
         // unexpected EOF, a tell. On plain TCP it is a FIN just before the drop.
         let _ = stream.shutdown().await;
+    }
+}
+
+/// The request as nginx's access log has it. A password in the query string would be there on a
+/// real server; here its value is cut, as it is from the event.
+fn logged(request: &HttpRequest, response: &[u8]) -> Visit {
+    let path = request.path();
+    let mut target = redact::redact_target(&path).unwrap_or_else(|| path.to_string());
+    if let Some(query) = request.query() {
+        target.push('?');
+        target.push_str(&redact::redact_form(&query).unwrap_or_else(|| query.to_string()));
+    }
+    let header = |name| {
+        request
+            .header(name)
+            .map(Cow::into_owned)
+            .unwrap_or_default()
+    };
+    let referer = header("referer");
+    let referer = redact::redact_target(&referer).unwrap_or(referer);
+    let uncut = |text: &str, most| log_text(&text.replace(redact::REDACTED, ""), most);
+    let head = find_header_end(response, 0).map_or(response.len(), |at| at + 4);
+    Visit {
+        request: uncut(&format!("{} {target} HTTP/1.1", request.method()), 512),
+        status: response
+            .get(9..12)
+            .and_then(|code| std::str::from_utf8(code).ok()?.parse().ok())
+            .unwrap_or(200),
+        size: response.len().saturating_sub(head) as u64,
+        referer: uncut(&referer, 256),
+        agent: uncut(&header("user-agent"), 256),
     }
 }
 
@@ -648,6 +684,24 @@ fn find_header_end(buf: &[u8], from: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visit_is_logged_as_nginx_does_and_without_a_password() {
+        let request = parsed(
+            "GET /login?user=bob&password=hunter2&x=%22 HTTP/1.1\r\nHost: h\r\n\
+             User-Agent: a\"b\r\nReferer: http://h/?pass=hunter3&y=1\r\n\r\n",
+        );
+        let response = error_response("404 Not Found", NGINX_404_HTML, "now", false);
+        let visit = logged(&request, &response);
+        assert_eq!(
+            visit.request,
+            "GET /login?user=bob&password=&x=%22 HTTP/1.1"
+        );
+        assert_eq!(visit.status, 404);
+        assert_eq!(visit.size, NGINX_404_HTML.len() as u64);
+        assert_eq!(visit.referer, "http://h/?pass=&y=1");
+        assert_eq!(visit.agent, r"a\x22b");
+    }
     use sensor_wire::{PROTO_TCP, SIGNAL_HONEYPOT_CONNECTION};
 
     #[test]

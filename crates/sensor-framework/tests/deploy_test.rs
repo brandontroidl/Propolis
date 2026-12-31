@@ -1051,6 +1051,54 @@ fn spool_state_read_write_dirs(unit: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the sensors share about a visitor (`crates/sensor-framework/src/shared.rs`): each sensor
+/// writes its own directory and no other's, the parent is root's, and only the five that take part
+/// are in the group that reads it.
+#[test]
+fn a_sensor_writes_only_its_own_part_of_what_is_shared() {
+    let deploy = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy");
+    let provision = std::fs::read_to_string(format!("{deploy}/provision.sh")).unwrap();
+    let sharing = ["cred", "http", "redis", "ssh", "telnet"];
+    let words = |line: &str| -> Vec<String> { line.split_whitespace().map(Into::into).collect() };
+    let made: Vec<Vec<String>> = provision
+        .lines()
+        .filter(|l| l.starts_with("ensure_dir /var/lib/propolis/shared"))
+        .map(words)
+        .collect();
+    let mut expected = vec![words(
+        "ensure_dir /var/lib/propolis/shared 0750 root propolis-shared",
+    )];
+    expected.extend(sharing.iter().map(|s| {
+        words(&format!(
+            "ensure_dir /var/lib/propolis/shared/{s} 2750 propolis-{s} propolis-shared"
+        ))
+    }));
+    assert_eq!(made, expected);
+    assert!(provision.contains(
+        "for name in propolis-cred propolis-http propolis-redis propolis-ssh propolis-telnet; do\n    \
+         run usermod -aG propolis-shared \"$name\"\n"
+    ));
+    assert_eq!(provision.matches("usermod -aG propolis-shared").count(), 1);
+
+    for entry in std::fs::read_dir(deploy).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        let Some(stem) = name.strip_suffix(".service") else {
+            continue;
+        };
+        let unit = std::fs::read_to_string(format!("{deploy}/{name}")).unwrap();
+        let written: Vec<&str> = unit
+            .lines()
+            .filter_map(|l| l.strip_prefix("ReadWritePaths="))
+            .flat_map(str::split_whitespace)
+            .filter(|p| p.contains("/shared"))
+            .collect();
+        match stem.strip_prefix("sensor-").filter(|s| sharing.contains(s)) {
+            Some(s) => assert_eq!(written, [format!("/var/lib/propolis/shared/{s}")], "{name}"),
+            None => assert!(written.is_empty(), "{name}: {written:?}"),
+        }
+    }
+}
+
 /// The set of directories `deploy/provision.sh` creates, parsed from its `ensure_dir <path> ...`
 /// call sites. Deliberately does not match `provision.sh`'s own `ensure_dir() {` function
 /// definition: split on whitespace, that line's first token is `ensure_dir()` (attached

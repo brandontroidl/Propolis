@@ -194,7 +194,10 @@ fn load_config(env: &Env) -> Result<Config, ConfigError> {
 #[tokio::main(worker_threads = 2)]
 async fn main() {
     // An address that comes back finds what it changed (docs/reference/sensor-behavior.md).
-    sensor_framework::returning::enable();
+    sensor_framework::returning::enable_shared(
+        std::path::Path::new(sensor_framework::shared::DEFAULT_DIR),
+        "ssh",
+    );
     sensor_framework::init_logging();
     // Before the first capture: otherwise freed capture bodies stay resident outside every budget.
     if !session_memory::pin_mmap_threshold() {

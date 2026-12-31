@@ -32,7 +32,7 @@ use std::time::Instant;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use sensor_framework::listener::normalize_dual_stack;
-use sensor_framework::returning::Kept;
+use sensor_framework::returning::{self, Kept};
 use sensor_framework::sanitize_value;
 use sensor_framework::{
     CaptureMemoryBudget, ConnectionBounds, EventEmitter, Uuid, WanResolver, decoy, persona,
@@ -437,7 +437,14 @@ impl Drop for Session {
                 keys: std::mem::take(&mut self.keys),
                 decoy: self.decoy.take(),
             };
-            LEFT.put(self.source_ip, &left);
+            let at = LEFT.put(self.source_ip, &left);
+            let mut all = left.decoy.unwrap_or_else(|| decoy::cache(self.source_ip));
+            // Keys and values are bytes; those that are not text stay here.
+            all.extend(left.keys.into_iter().filter_map(|(key, value)| {
+                Some((String::from_utf8(key).ok()?, String::from_utf8(value).ok()?))
+            }));
+            all.sort();
+            returning::share_redis(self.source_ip, &all, at);
         }
     }
 }
@@ -464,7 +471,16 @@ impl Session {
         // What this address's last session left, if the pool has room for it.
         let mut store_memory = Charge::new(pool, memory::STORE_FLOOR);
         let (mut keys, mut decoy, mut store_bytes) = (HashMap::new(), None, 0);
-        if let Some(left) = LEFT.get(source_ip) {
+        let own = LEFT.dated(source_ip);
+        let left = match returning::shared_redis(source_ip, own.as_ref().map(|o| o.0)) {
+            // Another sensor's, and later: all of it stands in for the decoy's keys.
+            Some(all) => Some(Left {
+                keys: HashMap::new(),
+                decoy: Some(all),
+            }),
+            None => own.map(|o| o.1),
+        };
+        if let Some(left) = left {
             let bytes = held(&left.keys);
             if store_memory.set(bytes + left.keys.len() * memory::ENTRY_OVERHEAD) {
                 (keys, decoy, store_bytes) = (left.keys, left.decoy, bytes);

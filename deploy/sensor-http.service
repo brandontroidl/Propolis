@@ -22,7 +22,7 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_INET AF_INET6
-ReadWritePaths=/var/log/propolis/http
+ReadWritePaths=/var/log/propolis/http /var/lib/propolis/shared/http
 # Per-sensor cert and key for PROPOLIS_HTTP_TLS_CERT / PROPOLIS_HTTP_TLS_KEY; read-only. The
 # leading "-" lets the unit start where the directory is absent (TLS unused); a configured pair
 # that cannot be read still refuses to start in-process.

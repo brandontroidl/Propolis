@@ -99,7 +99,7 @@ pub async fn handle_connection(
         ))
         .await;
 
-    let mut session = match returning::MYSQL.get(source_ip) {
+    let mut session = match returning::left_mysql(source_ip) {
         Some(left) => left.reconnected(&username),
         None => Session::new(source_ip, &username, connection_id),
     };
@@ -143,7 +143,7 @@ pub async fn handle_connection(
                 let before = session.changes();
                 let answer = session.run(&text);
                 if session.changes() != before {
-                    returning::MYSQL.put(source_ip, &session);
+                    returning::keep_mysql(source_ip, &session);
                 }
                 encode(1, &answer)
             }

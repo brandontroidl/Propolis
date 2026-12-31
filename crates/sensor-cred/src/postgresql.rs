@@ -203,7 +203,7 @@ pub async fn handle_connection(
 
     // 5. Query loop: record every statement as a command event and answer it from the made-up
     // database (`sensor_framework::decoy_pg`), then go back to ReadyForQuery.
-    let mut session = match returning::POSTGRES.get(source_ip) {
+    let mut session = match returning::left_postgres(source_ip) {
         Some(left) => left.reconnected(&username, &database),
         None => Session::new(source_ip, &username, &database, pid),
     };
@@ -421,7 +421,7 @@ pub async fn handle_connection(
         // Kept before the reply: a client that has read it may be back at once.
         let now = session.changes();
         if now.is_some() && now != kept {
-            returning::POSTGRES.put(source_ip, &session);
+            returning::keep_postgres(source_ip, &session);
             kept = now;
         }
         if !reply.is_empty() && write_flush(&mut stream, &reply).await.is_err() {

@@ -145,7 +145,10 @@ fn load_config(env: &Env) -> Result<Config, ConfigError> {
 #[tokio::main]
 async fn main() {
     // An address that comes back finds what it changed (docs/reference/sensor-behavior.md).
-    sensor_framework::returning::enable();
+    sensor_framework::returning::enable_shared(
+        std::path::Path::new(sensor_framework::shared::DEFAULT_DIR),
+        "redis",
+    );
     sensor_framework::init_logging();
 
     let config = match load_config(&Env::process()) {

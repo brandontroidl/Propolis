@@ -39,8 +39,8 @@ and every sensor unit:
 | Resource caps | `MemoryMax`, `TasksMax`, `CPUQuota`, `LimitNOFILE` per unit | bound resource-exhaustion blast radius |
 
 `ReadWritePaths` is scoped to each service's own log/spool/state directories.
-Only `sensor-ssh` gets a third writable path (`/var/lib/propolis/ssh`) for its
-persistent host key. Sensors binding a privileged port (22/23/80/21/25) carry
+`sensor-ssh` also writes `/var/lib/propolis/ssh`, for its persistent host key, and
+five sensors write a directory each for [what they share](#what-the-sensors-share). Sensors binding a privileged port (22/23/80/21/25) carry
 `AmbientCapabilities=CAP_NET_BIND_SERVICE` with a matching bounding set; the
 daemon and non-privileged-port sensors carry an empty `CapabilityBoundingSet=`.
 
@@ -58,6 +58,32 @@ The unified daemon additionally sets `ReadOnlyPaths=/var/log/propolis` and
 > `strace -c -f`) before production. A tightened syscall filter is **not** shipped
 > in the repo. See [residual-risks.md](./residual-risks.md) and the
 > [hardening checklist](./hardening-checklist.md).
+
+## What the sensors share
+
+The sensors are separate services under separate accounts, with one channel between
+five of them (`cred`, `http`, `redis`, `ssh`, `telnet`), so that an intruder who drops a
+table through one port finds it gone through another
+(`crates/sensor-framework/src/shared.rs`).
+
+- **Who writes.** Each sensor writes one file in `/var/lib/propolis/shared/<sensor>`,
+  its own directory, and its unit grants it no other
+  (`crates/sensor-framework/tests/deploy_test.rs#a_sensor_writes_only_its_own_part_of_what_is_shared`).
+  The parent is root's, so none can swap a sibling.
+- **Who reads.** The group `propolis-shared`, whose members are those five accounts. It
+  opens nothing else.
+- **What is in it.** Visitors' addresses, the names of tables and databases they made or
+  dropped, rows and Redis keys they wrote, and their HTTP request lines. Never a password:
+  a value under a password-like column, key or parameter name is left out. Entries stop
+  counting after six hours and leave the file when it is next rewritten.
+- **What a reader believes.** The file is hostile input: a link, a pipe or a file over
+  512 KiB reads as empty, a sensor is believed only for the kinds it has, and every name
+  and row is checked. Nothing in it is executed, used as a path or recorded as an event.
+
+A sensor that has been taken over can therefore read which addresses changed what, and
+show an intruder a false table or log line. It cannot write to another sensor, or reach
+its event log or its spool. To do without it, remove the five sensor accounts from the
+group and the directory; `provision.sh` makes both again on the next upgrade.
 
 ## Filesystem permission model (install.sh)
 

@@ -2,10 +2,11 @@
 //! made for each session, from its clock and its reader, so a log starts when the process table
 //! says its server did and runs up to now.
 //!
-//! The access log names only addresses of the persona's own network and VPN: any public address
-//! would be somebody's.
+//! The access log names only addresses of the persona's own network and VPN, any public address
+//! being somebody's, and the reader's own, for the requests it made ([`crate::shared::visits`]).
 
 use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, Duration, Utc};
 
@@ -14,6 +15,7 @@ use crate::canary::Place;
 use crate::decoy;
 use crate::etc::{ADM_GID, MYSQL, POSTGRES, REDIS, WWW_DATA};
 use crate::fakefs::{Blob, Node};
+use crate::shared::Visit;
 
 const MIB: u64 = 1024 * 1024;
 /// Where a tablespace's first page of rows has its first row.
@@ -22,10 +24,13 @@ const ROWS_AT: u64 = 3 * 16_384 + 120;
 /// `(path, content, permissions, (uid, gid), last written)`.
 type Live = (String, Blob, u32, (u32, u32), DateTime<Utc>);
 
-/// Nodes made once and kept while the clock's hour and the boot time stand.
+/// Nodes made once and kept while the clock's hour and the boot time stand. The access logs
+/// also follow the reader's visits over HTTP.
 #[derive(Debug, Clone, Default)]
 pub(super) struct LiveFiles {
     made_for: Option<(i64, i64)>,
+    /// When the last visit in the access log was made, 0 for none.
+    visited: i64,
     nodes: Vec<(String, Node)>,
 }
 
@@ -38,69 +43,158 @@ impl FakeShell {
     ) -> HashMap<String, Node> {
         let key = (boot.timestamp(), now.timestamp().div_euclid(3600));
         if self.live_files.made_for != Some(key) {
+            let visits = crate::shared::visits(self.ctx.source_ip);
+            self.live_files.visited = visits.last().map_or(0, |v| v.0);
             let mut files = data_files(self.ctx.source_ip, boot, now);
-            files.extend(logs(boot, now));
-            files.extend(self.system_logs(boot, now, sshd));
-            self.live_files.nodes = files
-                .into_iter()
-                .map(|(path, blob, permissions, (uid, gid), at)| {
-                    let mut node = Node::regular(blob, 0o100_000 | permissions);
-                    node.meta.uid = uid;
-                    node.meta.gid = gid;
-                    node.meta.mtime = at.timestamp();
-                    (path, node)
-                })
-                .collect();
+            let reader = self.ctx.source_ip;
+            files.extend(
+                common_logs(boot, now, &self.hostname)
+                    .into_iter()
+                    .map(|log| self.with_login(log, sshd)),
+            );
+            if !visits.is_empty() {
+                files.retain(|f| !f.0.starts_with("/var/log/nginx/access.log"));
+                files.extend(visited_logs(boot, now, reader, &visits));
+            }
+            self.live_files.nodes = files.into_iter().map(node).collect();
             self.live_files.made_for = Some(key);
         }
         self.live_files.nodes.iter().cloned().collect()
     }
 
-    /// `syslog` and `auth.log` since they were last rotated, on Sunday: cron's hourly job, and
-    /// the login that opened this session.
-    fn system_logs(&self, boot: DateTime<Utc>, now: DateTime<Utc>, sshd: Option<u32>) -> Vec<Live> {
-        let host = &self.hostname;
-        let (mut system, mut auth) = (String::new(), String::new());
-        let hour = now.timestamp().div_euclid(3600);
-        let mut last = boot;
-        let days = i64::from(chrono::Datelike::weekday(&now).num_days_from_sunday());
-        let since = (now - Duration::days(days)).date_naive();
-        for n in hour.saturating_sub(24 * 7)..=hour {
-            let at = DateTime::from_timestamp(n.saturating_mul(3600).saturating_add(1021), 0);
-            let Some(at) = at.filter(|at| *at > boot && *at <= now && at.date_naive() >= since)
-            else {
-                continue;
-            };
-            let when = at.format("%b %e %H:%M:%S");
-            let pid = 1_200 + decoy::pick("cron-pid", n.unsigned_abs()) % 900;
-            system.push_str(&format!(
-                "{when} {host} CRON[{}]: (root) CMD (   cd / && run-parts --report /etc/cron.hourly)\n",
-                pid + 1
-            ));
-            auth.push_str(&format!(
-                "{when} {host} CRON[{pid}]: pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)\n\
-                 {when} {host} CRON[{pid}]: pam_unix(cron:session): session closed for user root\n"
-            ));
-            last = at;
+    /// Bring the access logs up to a visit made since they were last written.
+    pub(super) fn refresh_visits(&mut self, boot: DateTime<Utc>, now: DateTime<Utc>) {
+        let reader = self.ctx.source_ip;
+        let visits = crate::shared::visits(reader);
+        let last = visits.last().map_or(0, |v| v.0);
+        if last == self.live_files.visited {
+            return;
         }
-        let mut written = last;
-        if let Some(pid) = sshd {
-            written = self.session_time();
-            let when = written.format("%b %e %H:%M:%S");
-            auth.push_str(&format!(
-                "{when} {host} sshd[{pid}]: Accepted password for root from {} port {} ssh2\n\
-                 {when} {host} sshd[{pid}]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)\n",
-                self.ctx.source_ip,
-                self.client_port()
-            ));
+        self.live_files.visited = last;
+        for file in visited_logs(boot, now, reader, &visits) {
+            let (path, node) = node(file);
+            let kept = self.live_files.nodes.iter_mut().find(|n| n.0 == path);
+            if let Some(kept) = kept {
+                kept.1 = node.clone();
+                self.fs.put_generated(&path, node);
+            }
         }
-        let log = |name: &str, text: String, at| -> Live {
-            let path = format!("/var/log/{name}");
-            // Written by rsyslog, uid 104.
-            (path, Blob::from_bytes(text), 0o640, (104, ADM_GID), at)
-        };
-        vec![log("syslog", system, last), log("auth.log", auth, written)]
     }
+
+    /// `log`, or the `auth.log` with the login that opened this session after it.
+    fn with_login(&self, log: Live, sshd: Option<u32>) -> Live {
+        let (path, blob, permissions, owner, at) = log;
+        let Some(pid) = sshd.filter(|_| path == AUTH_LOG) else {
+            return (path, blob, permissions, owner, at);
+        };
+        let at = self.session_time();
+        let (when, host) = (at.format("%b %e %H:%M:%S"), &self.hostname);
+        let login = format!(
+            "{when} {host} sshd[{pid}]: Accepted password for root from {} port {} ssh2\n\
+             {when} {host} sshd[{pid}]: pam_unix(sshd:session): session opened for user root(uid=0) by (uid=0)\n",
+            self.ctx.source_ip,
+            self.client_port()
+        );
+        let blob = Blob::join([blob, Blob::from_bytes(login)]);
+        (path, blob, permissions, owner, at)
+    }
+}
+
+const AUTH_LOG: &str = "/var/log/auth.log";
+
+/// The logs as every reader sees them. They are the same for all, so a process holds one copy,
+/// which belongs to no session, and makes it again when it is ten minutes old.
+fn common_logs(boot: DateTime<Utc>, now: DateTime<Utc>, host: &str) -> Vec<Live> {
+    type Made = ((i64, i64, String), Vec<Live>);
+    static MADE: Mutex<Option<Made>> = Mutex::new(None);
+    let key = (
+        boot.timestamp(),
+        now.timestamp().div_euclid(600),
+        host.to_string(),
+    );
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, files)) = made.as_ref().filter(|(of, _)| *of == key) {
+        return files.clone();
+    }
+    crate::session_memory::unaccounted(|| {
+        let mut files = logs(boot, now);
+        files.extend(system_logs(boot, now, host));
+        *made = Some((key, files));
+    });
+    made.as_ref().map(|m| m.1.clone()).unwrap_or_default()
+}
+
+/// The access log and the one before it, with the reader's own visits.
+fn visited_logs(
+    boot: DateTime<Utc>,
+    now: DateTime<Utc>,
+    reader: std::net::IpAddr,
+    visits: &[(i64, Visit)],
+) -> [Live; 2] {
+    let midnight = now.date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
+    let before = midnight - Duration::days(1);
+    let today = access(midnight.max(boot), now);
+    let yesterday = access(before.max(boot), midnight);
+    [
+        access_log("", with_visits(today, midnight, now, reader, visits)),
+        access_log(
+            ".1",
+            with_visits(yesterday, before, midnight, reader, visits),
+        ),
+    ]
+}
+
+fn access_log(suffix: &str, (text, last): (String, DateTime<Utc>)) -> Live {
+    (
+        format!("/var/log/nginx/access.log{suffix}"),
+        Blob::from_bytes(text),
+        0o640,
+        (WWW_DATA.0, ADM_GID),
+        last,
+    )
+}
+
+/// `syslog` and `auth.log` for the last two days: cron's hourly job.
+fn system_logs(boot: DateTime<Utc>, now: DateTime<Utc>, host: &str) -> [Live; 2] {
+    let (mut system, mut auth) = (String::new(), String::new());
+    let hour = now.timestamp().div_euclid(3600);
+    let mut last = boot;
+    for n in hour.saturating_sub(48)..=hour {
+        let at = DateTime::from_timestamp(n.saturating_mul(3600).saturating_add(1021), 0);
+        let Some(at) = at.filter(|at| *at > boot && *at <= now) else {
+            continue;
+        };
+        let when = at.format("%b %e %H:%M:%S");
+        let pid = 1_200 + decoy::pick("cron-pid", n.unsigned_abs()) % 900;
+        system.push_str(&format!(
+            "{when} {host} CRON[{}]: (root) CMD (   cd / && run-parts --report /etc/cron.hourly)\n",
+            pid + 1
+        ));
+        auth.push_str(&format!(
+            "{when} {host} CRON[{pid}]: pam_unix(cron:session): session opened for user root(uid=0) by (uid=0)\n\
+             {when} {host} CRON[{pid}]: pam_unix(cron:session): session closed for user root\n"
+        ));
+        last = at;
+    }
+    // Written by rsyslog, uid 104.
+    let log = |path: &str, text: String| -> Live {
+        (
+            path.into(),
+            Blob::from_bytes(text),
+            0o640,
+            (104, ADM_GID),
+            last,
+        )
+    };
+    [log("/var/log/syslog", system), log(AUTH_LOG, auth)]
+}
+
+fn node((path, blob, permissions, (uid, gid), at): Live) -> (String, Node) {
+    let mut node = Node::regular(blob, 0o100_000 | permissions);
+    node.meta.uid = uid;
+    node.meta.gid = gid;
+    node.meta.mtime = at.timestamp();
+    (path, node)
 }
 
 /// When a process whose start is `ticks` after boot wrote its first line.
@@ -205,8 +299,8 @@ fn redis_dump(reader: std::net::IpAddr) -> Vec<u8> {
 
 fn logs(boot: DateTime<Utc>, now: DateTime<Utc>) -> Vec<Live> {
     let midnight = now.date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
-    let (today, last) = access(midnight.max(boot), now);
-    let (yesterday, before) = access((midnight - Duration::days(1)).max(boot), midnight);
+    let today = access(midnight.max(boot), now);
+    let yesterday = access((midnight - Duration::days(1)).max(boot), midnight);
     let mysql = after(boot, 1_744).format("%Y-%m-%dT%H:%M:%S");
     let mysql: String = [
         ("104233", "/usr/sbin/mysqld (mysqld 5.7.42) starting as process 712 ..."),
@@ -273,20 +367,8 @@ fn logs(boot: DateTime<Utc>, now: DateTime<Utc>) -> Vec<Live> {
         ));
     }
     vec![
-        (
-            "/var/log/nginx/access.log".into(),
-            Blob::from_bytes(today),
-            0o640,
-            (WWW_DATA.0, ADM_GID),
-            last,
-        ),
-        (
-            "/var/log/nginx/access.log.1".into(),
-            Blob::from_bytes(yesterday),
-            0o640,
-            (WWW_DATA.0, ADM_GID),
-            before,
-        ),
+        access_log("", today),
+        access_log(".1", yesterday),
         (
             "/var/log/mysql/error.log".into(),
             Blob::from_bytes(mysql),
@@ -309,6 +391,51 @@ fn logs(boot: DateTime<Utc>, now: DateTime<Utc>) -> Vec<Live> {
             saved,
         ),
     ]
+}
+
+/// `log` with the reader's own visits from `from` to `to` at their places in it.
+fn with_visits(
+    log: (String, DateTime<Utc>),
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    reader: std::net::IpAddr,
+    visits: &[(i64, Visit)],
+) -> (String, DateTime<Utc>) {
+    const STAMP: &str = "%d/%b/%Y:%H:%M:%S +0000";
+    let (mut text, mut last) = log;
+    for (at, v) in visits {
+        let Some(at) = DateTime::from_timestamp_millis(*at).filter(|at| *at >= from && *at <= to)
+        else {
+            continue;
+        };
+        // Before the first line that is later.
+        let place = text
+            .split_inclusive('\n')
+            .scan(0, |next, line| {
+                let start = *next;
+                *next += line.len();
+                Some((start, line))
+            })
+            .find(|(_, line)| {
+                line.split_once('[')
+                    .and_then(|(_, rest)| rest.split_once(']'))
+                    .and_then(|(stamp, _)| chrono::NaiveDateTime::parse_from_str(stamp, STAMP).ok())
+                    .is_some_and(|t| t > at.naive_utc())
+            })
+            .map_or(text.len(), |(start, _)| start);
+        let line = format!(
+            "{reader} - - [{}] \"{}\" {} {} \"{}\" \"{}\"\n",
+            at.format(STAMP),
+            v.request,
+            v.status,
+            v.size,
+            v.referer,
+            v.agent
+        );
+        text.insert_str(place, &line);
+        last = last.max(at);
+    }
+    (text, last)
 }
 
 /// nginx's combined log from `from` to `to`: about one visit an hour in working hours and fewer
@@ -349,8 +476,7 @@ fn access(from: DateTime<Utc>, to: DateTime<Utc>) -> (String, DateTime<Utc>) {
             };
             out.push_str(&format!(
                 "10.8.0.{person} - - [{}] \"{request} HTTP/1.1\" {status} {size} \"{referer}\" \"{BROWSER}\"\n",
-                at.format("%d/%b/%Y:%H:%M:%S +0000")
-            ));
+                at.format("%d/%b/%Y:%H:%M:%S +0000")));
             last = at;
             second += 2 + ((pick >> (40 + step)) % 19) as i64;
         }

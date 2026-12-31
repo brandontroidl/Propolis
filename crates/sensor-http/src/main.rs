@@ -255,6 +255,11 @@ fn load_config(env: &Env) -> Result<Config, ConfigError> {
 
 #[tokio::main]
 async fn main() {
+    // The shell's nginx log shows an address its own visits (docs/reference/sensor-behavior.md).
+    sensor_framework::returning::enable_shared(
+        std::path::Path::new(sensor_framework::shared::DEFAULT_DIR),
+        "http",
+    );
     sensor_framework::init_logging();
 
     let config = match load_config(&Env::process()) {

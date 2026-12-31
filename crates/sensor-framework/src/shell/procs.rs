@@ -369,6 +369,7 @@ impl FakeShell {
         if table.android {
             return;
         }
+        self.refresh_visits(table.boot, now);
         // The same idle time, and the rest split as a quiet server's is.
         let busy = total.saturating_sub(idle);
         let cpu = format!(

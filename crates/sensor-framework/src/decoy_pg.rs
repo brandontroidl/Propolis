@@ -12,6 +12,8 @@
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use serde::{Deserialize, Serialize};
+
 use crate::canary::Place;
 use crate::decoy::{self, DATABASE};
 use crate::etc;
@@ -105,7 +107,7 @@ fn type_title(oid: u32) -> &'static str {
 
 pub type Row = Vec<Option<String>>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Column {
     pub name: String,
     pub kind: u32,
@@ -478,7 +480,7 @@ const JOINS: &[&str] = &[
     "join", "left", "right", "inner", "full", "cross", "natural", ",", "on", "using",
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Table {
     database: String,
     name: String,
@@ -491,6 +493,15 @@ pub enum Block {
     Idle,
     Open,
     Failed,
+}
+
+/// What a connection changed, as it is shared with the other sensors.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Left {
+    made: Vec<String>,
+    gone: Vec<String>,
+    own: Vec<Table>,
+    dropped: Vec<String>,
 }
 
 /// What a connection changed: databases made and gone, its own tables, tables dropped.
@@ -1573,6 +1584,73 @@ impl Session {
     /// inside a transaction, whose changes nobody else sees until it ends.
     pub fn changes(&self) -> Option<u64> {
         (self.block == Block::Idle).then_some(self.changes)
+    }
+
+    /// What it changed, to share: without the values a visitor put in a column of secrets, which
+    /// may be a password. Those that are the decoy's own are told from them by being in it.
+    pub(crate) fn left(&self) -> Left {
+        let mut own = self.own.clone();
+        let decoys = decoy::tables(self.reader, Place::Postgres);
+        for table in &mut own {
+            let decoy = decoys.iter().find(|d| d.name == table.name);
+            for (n, column) in table.columns.iter().enumerate() {
+                if !crate::shared::secret_name(&column.name) {
+                    continue;
+                }
+                for value in table.rows.iter_mut().filter_map(|row| row.get_mut(n)) {
+                    let known = decoy.is_some_and(|d| d.rows.iter().any(|r| r.contains(value)));
+                    if !known {
+                        *value = None;
+                    }
+                }
+            }
+        }
+        Left {
+            made: self.made.clone(),
+            gone: self.gone.clone(),
+            own,
+            dropped: self.dropped.clone(),
+        }
+    }
+
+    /// The server as another sensor says it was left, or `None` for what no server is like.
+    pub(crate) fn from_left(reader: IpAddr, left: Left) -> Option<Self> {
+        let named = |names: &[String]| {
+            names.len() <= MAX_TABLES && names.iter().all(|n| crate::shared::plain(n, 256))
+        };
+        let mut added = 0;
+        let sound = named(&left.made)
+            && named(&left.gone)
+            && named(&left.dropped)
+            && left.own.len() <= MAX_TABLES
+            && left.own.iter().all(|t| {
+                added += t
+                    .rows
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .map(String::len)
+                    .sum::<usize>()
+                    + 32 * t.rows.len();
+                crate::shared::plain(&t.database, 256)
+                    && crate::shared::plain(&t.name, 256)
+                    && t.columns.len() <= 256
+                    && t.columns.iter().all(|c| {
+                        crate::shared::plain(&c.name, 256) && TYPES.iter().any(|k| k.0 == c.kind)
+                    })
+                    && t.rows.iter().all(|r| {
+                        r.len() == t.columns.len() && r.iter().flatten().all(|v| !v.contains('\0'))
+                    })
+            });
+        (sound && added <= MAX_ADDED).then(|| Self {
+            made: left.made,
+            gone: left.gone,
+            own: left.own,
+            dropped: left.dropped,
+            changes: 1,
+            added,
+            ..Self::new(reader, "postgres", "postgres", 41_200)
+        })
     }
 
     /// The server as this connection left it, to a new one.

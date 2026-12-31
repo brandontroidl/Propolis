@@ -85,6 +85,19 @@ ensure_user propolis-cred
 # supplementary membership in each sensor's own group.
 run usermod -aG propolis-catchall,propolis-ssh,propolis-telnet,propolis-redis,propolis-adb,propolis-http,propolis-ftp,propolis-smtp,propolis-tftp,propolis-mqtt,propolis-dns,propolis-cred propolis
 
+# propolis-shared: the five sensors that show one visitor one host read what each of them left in
+# /var/lib/propolis/shared (crates/sensor-framework/src/shared.rs). The group is no user's own and
+# reads nothing else.
+if getent group propolis-shared >/dev/null 2>&1; then
+    log "group propolis-shared already exists"
+else
+    run groupadd --system propolis-shared
+    [ "$DRY_RUN" -eq 1 ] || log "created group propolis-shared"
+fi
+for name in propolis-cred propolis-http propolis-redis propolis-ssh propolis-telnet; do
+    run usermod -aG propolis-shared "$name"
+done
+
 # propolis-watch: the account an operator's dedicated SSH key logs into to run the read-only live
 # watcher as a forced command (docs/operations/live-watch.md). Unlike the service users it needs a
 # home (for ~/.ssh/authorized_keys) and a real shell, because sshd runs a forced command through
@@ -177,6 +190,15 @@ ensure_dir /var/lib/propolis/feed         0755 propolis          propolis
 # fingerprint itself as freshly minted). Listed in sensor-ssh.service's ReadWritePaths, so it
 # must exist or ProtectSystem=strict's bind-mount setup fails with NAMESPACE.
 ensure_dir /var/lib/propolis/ssh          0750 propolis-ssh      propolis-ssh
+# What the sensors share about a visitor. Each owns its own directory and can write no other; the
+# set-group-ID bit gives the file in it the group the others read it by. The parent is root's, so
+# no sensor can swap a sibling, and closed to everyone outside the group.
+ensure_dir /var/lib/propolis/shared        0750 root             propolis-shared
+ensure_dir /var/lib/propolis/shared/cred   2750 propolis-cred    propolis-shared
+ensure_dir /var/lib/propolis/shared/http   2750 propolis-http    propolis-shared
+ensure_dir /var/lib/propolis/shared/redis  2750 propolis-redis   propolis-shared
+ensure_dir /var/lib/propolis/shared/ssh    2750 propolis-ssh     propolis-shared
+ensure_dir /var/lib/propolis/shared/telnet 2750 propolis-telnet  propolis-shared
 # deploy/backup.sh's status files: root-written, world-readable, so the daemon's backup-stale alert
 # and config-check.sh can read when the last backup finished without being able to forge it.
 ensure_dir /var/lib/propolis/backup-status 0755 root             root

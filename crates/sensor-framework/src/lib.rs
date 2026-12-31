@@ -39,6 +39,7 @@ pub mod reply_source;
 pub mod returning;
 pub mod sanitize;
 pub mod session_memory;
+pub mod shared;
 pub mod shell;
 pub mod source_flood;
 pub mod spool;

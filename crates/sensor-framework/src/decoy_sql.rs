@@ -294,6 +294,27 @@ impl Session {
         }
     }
 
+    /// What it changed, to share.
+    pub(crate) fn left(&self) -> [&[String]; 3] {
+        [&self.dropped, &self.emptied, &self.created]
+    }
+
+    /// The server as another sensor says it was left, or `None` for what no server is like.
+    pub(crate) fn from_left(reader: IpAddr, left: [Vec<String>; 3]) -> Option<Self> {
+        if left.iter().any(|names| {
+            names.len() > MAX_CHANGES || !names.iter().all(|n| crate::shared::plain(n, 256))
+        }) {
+            return None;
+        }
+        let [dropped, emptied, created] = left;
+        Some(Self {
+            dropped,
+            emptied,
+            created,
+            ..Self::new(reader, "root", 40)
+        })
+    }
+
     /// The portal's tables as they stand.
     pub fn portal(&self) -> Vec<Table> {
         self.tables(DATABASE)

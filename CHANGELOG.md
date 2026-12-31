@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **The sensors show one host.** What an address changed through one port (MySQL, PostgreSQL, Redis,
+  a shell) is changed through the others, and the shell's nginx access log has the address's own HTTP
+  requests. Five sensors write one file each under `/var/lib/propolis/shared`, which `provision.sh`
+  makes with a new group, `propolis-shared`. This loosens the sensors' isolation by that much; see
+  `docs/security/filesystem-and-db-protections.md`.
 - **The files and commands a fingerprint script reads are there.** `/proc/sys/kernel/osrelease`,
   `/proc/sys/kernel/hostname`, `/etc/debian_version`, `/etc/machine-id`, `/etc/ssh/sshd_config`, the DMI
   strings and about sixty more answered "No such file"; `lscpu`, `lsblk`, `lsmod`, `sysctl`,

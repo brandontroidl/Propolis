@@ -57,7 +57,9 @@ pub(super) struct Registry {
     nodes: HashMap<&'static str, NodeFacts>,
 }
 
-static BUILTIN: LazyLock<Registry> = LazyLock::new(Registry::build);
+// Every session's, so not charged to the one that happens to be first.
+static BUILTIN: LazyLock<Registry> =
+    LazyLock::new(|| crate::session_memory::unaccounted(Registry::build));
 
 impl Registry {
     /// The registry every shell dispatches through, built once.

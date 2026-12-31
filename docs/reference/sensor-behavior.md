@@ -296,14 +296,22 @@ credentials and dropped, as at the login.
 
 **An address that comes back finds what it changed** for six hours after the change
 (`crates/sensor-framework/src/returning.rs#KEPT_FOR`): dropped and created tables, Redis keys, and the
-files a shell wrote or removed. Every other address sees the host as it was built. This is memory
-only, bounded in entries and size, and gone when the sensor restarts. Files over 128 KiB are not kept
+files a shell wrote or removed. Every other address sees the host as it was built. Files are
+kept in the sensor's memory, bounded in number and size, and are gone when it restarts. Files over 128 KiB are not kept
 (the spool has them), and a shipped directory such as `/tmp` is always back. PostgreSQL's
 `ROLLBACK` undoes what its transaction changed, and an open transaction is not kept.
 
-Known gaps: each sensor remembers on its own, so a table dropped through the MySQL port is still there
-for the SSH shell's `mysql`, and the shell's access log does not show the intruder's own visits over
-HTTP. `chmod` changes only whether a file is executable.
+**The sensors show one host.** `cred`, `redis`, `ssh`, `telnet` and `http` tell each other what an
+address changed (`crates/sensor-framework/src/shared.rs`), so a table dropped through the MySQL port is
+gone from the SSH shell's `mysql`, and the shell's `/var/log/nginx/access.log` has the intruder's own
+HTTP requests. Each appends to one file under `/var/lib/propolis/shared` that only it can write, of at
+most 512 KiB and 16 KiB a second on average. A value under a password-like name is left out, and so are
+captured files. What this means for isolation is in
+[filesystem and database protections](../security/filesystem-and-db-protections.md#what-the-sensors-share).
+Without the directory a sensor logs one line and remembers on its own.
+
+Known gaps: a database connection already open does not see what another one changes, and files are
+not shared between the SSH and Telnet shells. `chmod` changes only whether a file is executable.
 
 ### Fake shell (SSH, Telnet, ADB)
 

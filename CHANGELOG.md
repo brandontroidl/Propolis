@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **`deploy/split-db-roles.sh` splits the database roles in one command.** It checks the host first and
+  changes nothing without `--apply`; a step that fails is undone. After it the daemon can append to the
+  ledger and cannot change it (`docs/operations/database-roles.md`).
+
 ### Changed
 
 - **A control plane is no longer warned about its old `shipper`.** `upgrade.sh` installs only the

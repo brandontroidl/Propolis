@@ -44,6 +44,23 @@ a role of that name. Keep `propolis` as the runtime role.
 
 ## Splitting the roles on an existing node
 
+Where PostgreSQL is on the same host, one script does all of this section:
+
+```
+# Example - run as root, from the checkout.
+./deploy/split-db-roles.sh           # checks this host and says what would change
+./deploy/split-db-roles.sh --apply
+```
+
+It takes a backup, creates `propolis_owner` with no password, lets root alone use it over the
+local socket, tries that login while the daemon still runs, and only then stops the daemon for
+the seconds the change takes. The daemon's own login and `propolis.env` are not touched. A step
+that fails is undone and the daemon started again
+(`deploy/split-db-roles.sh#undo`). It refuses, and changes nothing, where the database is on
+another host, where the daemon's role is a superuser, and on a collector.
+
+By hand, or with a password for the owner role:
+
 Plan a few minutes with the daemon stopped. Sensors keep writing their logs; intake catches up
 when the daemon starts again.
 

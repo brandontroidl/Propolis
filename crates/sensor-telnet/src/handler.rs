@@ -175,6 +175,7 @@ pub async fn handle_connection<S>(
     };
     let fs = FakeFs::new()
         .with_canaries(source_ip)
+        .with_host_key(None)
         .with_budget(budget.clone())
         .returning(source_ip);
     let shell = FakeShell::new(fs, ctx).with_budget(budget.clone());

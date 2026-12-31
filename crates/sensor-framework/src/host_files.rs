@@ -19,6 +19,11 @@ const ROOT: (u32, u32) = (0, 0);
 /// that two sites cannot be matched by them. They are a digest of the machine's own id, which
 /// they do not reveal.
 fn hex(purpose: &str, len: usize) -> String {
+    let digits: String = digest(purpose).iter().map(|b| format!("{b:02x}")).collect();
+    digits.chars().take(len).collect()
+}
+
+fn digest(purpose: &str) -> [u8; 32] {
     static MACHINE: OnceLock<String> = OnceLock::new();
     let machine = MACHINE.get_or_init(|| {
         std::fs::read_to_string("/etc/machine-id").unwrap_or_else(|_| persona::hostname())
@@ -28,8 +33,7 @@ fn hex(purpose: &str, len: usize) -> String {
     h.update(machine.trim());
     h.update([0]);
     h.update(purpose);
-    let digits: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    digits.chars().take(len).collect()
+    h.finalize().into()
 }
 
 /// `hex` digits as a version 4 UUID.
@@ -43,6 +47,62 @@ pub(crate) fn uuid(hex: &str) -> String {
         part(17, 20),
         part(20, 32)
     )
+}
+
+/// `/etc/ssh`'s host key pair, as `(path, text, permissions)`, in OpenSSH's own formats. `public` is
+/// the key blob the SSH port presents. The private file is well formed and holds a secret made up
+/// here that goes with no public key: the sensor's own is never put where a shell can read it.
+pub(crate) fn ssh_host_key(public: Option<&[u8]>) -> [(&'static str, String, u32); 2] {
+    fn string(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        out.extend_from_slice(bytes);
+    }
+    const TYPE: &[u8] = b"ssh-ed25519";
+    let public = public.map_or_else(
+        || {
+            let mut blob = Vec::new();
+            string(&mut blob, TYPE);
+            string(&mut blob, &digest("host-key-public"));
+            blob
+        },
+        <[u8]>::to_vec,
+    );
+    let key = public.last_chunk::<32>().copied().unwrap_or_default();
+    let comment = format!("root@{}", persona::hostname());
+    let check = digest("host-key-check");
+    // The private section: a check number twice, the key, its comment, and padding to 8 bytes.
+    let mut section = Vec::new();
+    for _ in 0..2 {
+        section.extend(check.iter().take(4));
+    }
+    string(&mut section, TYPE);
+    string(&mut section, &key);
+    string(&mut section, &[digest("host-key-secret"), key].concat());
+    string(&mut section, comment.as_bytes());
+    section.extend((1..=7u8).take((8 - section.len() % 8) % 8));
+    let mut file = b"openssh-key-v1\0".to_vec();
+    for word in [&b"none"[..], b"none", b""] {
+        string(&mut file, word);
+    }
+    file.extend_from_slice(&1u32.to_be_bytes());
+    string(&mut file, &public);
+    string(&mut file, &section);
+    let label = |end| format!("-----{end} OPENSSH PRIVATE KEY-----\n");
+    let mut text = label("BEGIN");
+    for line in crate::canary::base64(&file).as_bytes().chunks(70) {
+        text.extend(line.iter().map(|b| char::from(*b)));
+        text.push('\n');
+    }
+    text.push_str(&label("END"));
+    let public = crate::canary::base64(&public);
+    [
+        ("/etc/ssh/ssh_host_ed25519_key", text, 0o600),
+        (
+            "/etc/ssh/ssh_host_ed25519_key.pub",
+            format!("ssh-ed25519 {public} {comment}\n"),
+            0o644,
+        ),
+    ]
 }
 
 /// The files whose text is made: the persona's names, and the identifiers.
@@ -558,6 +618,8 @@ Include /etc/ssh/sshd_config.d/*.conf
 #AddressFamily any
 #ListenAddress 0.0.0.0
 #ListenAddress ::
+
+HostKey /etc/ssh/ssh_host_ed25519_key
 
 #LogLevel INFO
 

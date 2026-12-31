@@ -110,6 +110,7 @@ impl Registry {
         super::admin::register(&mut registry);
         super::pkg::register(&mut registry);
         super::hw::register(&mut registry);
+        super::modes::register(&mut registry);
         super::sysinfo::register(&mut registry);
         super::netclient::register(&mut registry);
         register_nodes(&mut registry);
@@ -320,7 +321,6 @@ fn register_core(r: &mut Registry) {
             FakeShell::builtin_fetcher,
         );
     }
-    r.register("chmod", HandlerId::Chmod, FakeShell::builtin_chmod);
     // These change the filesystem the rest of the session sees. Answering silent
     // success while changing nothing let a loader `cp` a payload and then fail to find
     // it, and left a file it had just `rm`ed still readable.

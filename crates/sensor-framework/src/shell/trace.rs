@@ -140,6 +140,7 @@ pub enum HandlerId {
     /// `tftp` and `ftpget`, which exist only as BusyBox applets.
     Fetcher,
     Chmod,
+    Chown,
     Cp,
     Rm,
     Mkdir,

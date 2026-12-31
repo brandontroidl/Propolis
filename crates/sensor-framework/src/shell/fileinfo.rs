@@ -172,7 +172,7 @@ fn inode_of(physical: &str) -> u64 {
 }
 
 /// `-rwxr-xr-x` for `mode`, with `s`/`S` and `t`/`T` for the special bits.
-fn mode_string(mode: u32, kind: FileKind) -> String {
+pub(super) fn mode_string(mode: u32, kind: FileKind) -> String {
     let mut out = String::with_capacity(10);
     out.push(match kind {
         FileKind::Regular => '-',
@@ -252,7 +252,7 @@ impl Facts {
 }
 
 impl FakeShell {
-    fn user_name(&mut self, uid: u32) -> String {
+    pub(super) fn user_name(&mut self, uid: u32) -> String {
         if self.flavor == ShellFlavor::AndroidSh {
             let name = match uid {
                 0 => "root",
@@ -274,7 +274,7 @@ impl FakeShell {
             .unwrap_or_else(|| "UNKNOWN".to_string())
     }
 
-    fn group_name(&mut self, gid: u32) -> String {
+    pub(super) fn group_name(&mut self, gid: u32) -> String {
         if self.flavor == ShellFlavor::Bash {
             // The group file the box holds, as `user_name` reads the passwd file.
             let group = self.config_bytes("/etc/group", 65_536);

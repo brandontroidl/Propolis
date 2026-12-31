@@ -410,11 +410,6 @@ mod shell_detection_tests {
         );
         fresh.handle_input("chmod +x /tmp/e");
         assert_eq!(fresh.handle_input("/tmp/e").0, "");
-        assert!(crate::shell::mode_grants_execute("755"));
-        assert!(crate::shell::mode_grants_execute("0755"));
-        assert!(!crate::shell::mode_grants_execute("644"));
-        assert!(crate::shell::mode_grants_execute("a+x"));
-        assert!(!crate::shell::mode_grants_execute("-x"));
     }
 
     /// The whole attacker session observed live on 2026-09-06, replayed in order through one

@@ -90,6 +90,7 @@ mod hw;
 mod lex;
 mod loader;
 mod lookup;
+mod modes;
 mod multicall;
 mod nameinfo;
 mod netcat;
@@ -1775,64 +1776,6 @@ impl FakeShell {
         }
     }
 
-    /// Filesystem/no-output applets in a loader's drop chain (`chmod +x x`, then `cp`/`rm`/
-    /// `mkdir`/`sleep`). A real shell prints nothing on success, and "command not found" for
-    /// `chmod` is impossible on any real Linux - it outs the honeypot before the loader ever
-    /// executes its payload, costing the capture - so model them as silent successes.
-    fn builtin_chmod(&mut self, parts: &[&str]) -> CommandResult {
-        // Silent like the real thing, but an executable mode on a file the attacker
-        // created is remembered so that running it afterwards succeeds.
-        let mut args = parts[1..].iter().filter(|a| !a.starts_with('-'));
-        let quiet = parts[1..]
-            .iter()
-            .any(|a| a.starts_with('-') && a.contains('f'));
-        let grants = args.next().is_some_and(|mode| mode_grants_execute(mode));
-        let mut result = CommandResult::silent(0);
-        for target in args {
-            if !self.pay_operand(target.len(), 0) {
-                return texttools::stopped();
-            }
-            let path = self.resolve_logical(target);
-            // GNU chmod names each missing operand and goes on with the rest; a loop that fetched
-            // nothing (`wget ... && chmod +x x && ./x`) then stops there instead of running a
-            // file that is not there. Only GNU chmod on the Ubuntu persona is worded: the
-            // phone's and busybox's messages are not recorded, so they stay silent.
-            if self.flavor == ShellFlavor::Bash
-                && self.busybox_depth == 0
-                && self.fs.stat(&path, true).is_none()
-            {
-                if !quiet {
-                    let complaint = CommandResult::stderr(
-                        1,
-                        format!("chmod: cannot access '{target}': No such file or directory\n"),
-                    );
-                    if !self.append_paid(&mut result, complaint) {
-                        return texttools::stopped();
-                    }
-                }
-                result.status = 1;
-                continue;
-            }
-            if !self.fs.owns(&path) {
-                let complaint = CommandResult::stderr(
-                    1,
-                    format!("chmod: changing permissions of '{target}': Operation not permitted\n"),
-                );
-                if !self.append_paid(&mut result, complaint) {
-                    return texttools::stopped();
-                }
-                result.status = 1;
-                continue;
-            }
-            if grants {
-                self.traced_mark_executable(&path);
-                // An echo loader marks its assembled file executable once the last chunk is in.
-                self.loader_trigger(&path);
-            }
-        }
-        result
-    }
-
     /// `sleep N[smhd]...`: returns at once, and the time it would have taken is what `time`
     /// reports for it. GNU coreutils 8.32's errors for a missing or bad operand.
     fn builtin_sleep(&mut self, parts: &[&str]) -> CommandResult {
@@ -2169,16 +2112,6 @@ impl FakeShell {
             Err(error) => self.trace_denied(path, error),
         }
         result
-    }
-
-    /// `FakeFs::mark_executable` refuses silently (a baked-in file keeps its mode), so only an
-    /// applied change is recorded.
-    fn traced_mark_executable(&mut self, path: &str) {
-        if self.fs.mark_executable(path) {
-            self.trace_fs(FsEffect::MarkedExecutable {
-                path: path.to_string(),
-            });
-        }
     }
 
     /// Resolve `arg` to an absolute logical path: joined onto `cwd` unless it starts with `/`, then
@@ -3141,18 +3074,6 @@ fn url_if_fetch_line(line: &str) -> Option<&str> {
         }
     }
     None
-}
-
-/// Whether a `chmod` mode adds execute permission: a symbolic mode naming `x` (`+x`, `a+x`,
-/// `u+rwx`) or an octal mode with an execute bit set in any of its last three digits (`777`,
-/// `755`, `0755`).
-fn mode_grants_execute(mode: &str) -> bool {
-    if mode.chars().all(|c| c.is_ascii_digit()) {
-        let digits: Vec<u32> = mode.chars().filter_map(|c| c.to_digit(8)).collect();
-        let perms = &digits[digits.len().saturating_sub(3)..];
-        return perms.iter().any(|d| d & 1 == 1);
-    }
-    mode.contains('x') && !mode.contains('-')
 }
 
 /// bash 5.1's enabled builtins, in the order `enable` prints them.

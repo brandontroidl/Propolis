@@ -870,6 +870,7 @@ async fn handle_session(
     // written on one channel is readable on the next, and the address's next connection finds it.
     let base_fs = FakeFs::new()
         .with_canaries(source_ip)
+        .with_host_key(Some(&host_key.public_key_blob()))
         .with_budget(budget.clone())
         .returning(source_ip);
 

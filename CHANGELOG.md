@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **`chmod` sets the mode, and `chown`, `chgrp` and the SSH host key exist.** `chmod 600` on a key file
+  used to leave it `-rw-r--r--`, and `chown` was "command not found". `/etc/ssh` shows the public key
+  the SSH port presents, with a made-up private half.
 - **The sensors show one host.** What an address changed through one port (MySQL, PostgreSQL, Redis,
   a shell) is changed through the others, and the shell's nginx access log has the address's own HTTP
   requests. Five sensors write one file each under `/var/lib/propolis/shared`, which `provision.sh`

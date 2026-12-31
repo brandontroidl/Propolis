@@ -36,8 +36,10 @@ pub(super) fn register(r: &mut Registry) {
     );
 }
 
-/// Where the programs above are.
-pub(super) const BINARIES: [(&str, u64); 8] = [
+/// Where the programs above are, and `chown` and `chgrp`.
+pub(super) const BINARIES: [(&str, u64); 10] = [
+    ("/usr/bin/chown", 72_752),
+    ("/usr/bin/chgrp", 68_656),
     ("/usr/bin/last", 47_504),
     ("/usr/bin/lscpu", 97_712),
     ("/usr/bin/lsblk", 142_800),

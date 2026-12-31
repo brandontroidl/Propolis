@@ -310,8 +310,15 @@ captured files. What this means for isolation is in
 [filesystem and database protections](../security/filesystem-and-db-protections.md#what-the-sensors-share).
 Without the directory a sensor logs one line and remembers on its own.
 
-Known gaps: a database connection already open does not see what another one changes, and files are
-not shared between the SSH and Telnet shells. `chmod` changes only whether a file is executable.
+**`chmod`, `chown` and `chgrp`** change what `ls -l` shows and what an account may do, on the intruder's
+files and on shipped ones (`crates/sensor-framework/src/shell/modes.rs`). `/etc/ssh` holds one host key
+pair (`crates/sensor-framework/src/host_files.rs#ssh_host_key`): over SSH the public half is the key the
+port presents. The private half is made up in every sensor and matches nothing; the sensor's own
+secret never enters the shell.
+
+Known gaps: a database connection already open does not see what another one changes, files are
+not shared between the SSH and Telnet shells, and the Telnet shell's host key is a made-up one that is
+not the SSH port's.
 
 ### Fake shell (SSH, Telnet, ADB)
 
@@ -668,7 +675,7 @@ I/O (`crates/sensor-framework/src/shell/mod.rs`). This is asserted by `never_exe
   with the raw `command` and no `url`, so the fetcher is never handed a guessed target; a `tftp`
   upload (`-p`, `put`) emits no download event and saves no file,
   `crates/sensor-framework/src/shell/tftp.rs#parse`),
-  `chmod` (silent success; on the Ubuntu persona a missing operand is named as GNU chmod does,
+  `chmod` (on the Ubuntu persona, worded as GNU chmod; a missing operand is
   `chmod: cannot access 'x': No such file or directory`, status 1),
   `cp`/`rm`/`mkdir` (silent success), `sleep` (returns at once; GNU's errors for a
   missing or bad interval), `cd`, `exit`/`logout`; an

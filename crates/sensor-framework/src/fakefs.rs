@@ -305,7 +305,9 @@ fn counter_byte(seed: u64, index: u64) -> u8 {
 
 impl Blob {
     pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Self {
-        let bytes = bytes.into();
+        let mut bytes: Vec<u8> = bytes.into();
+        // Text built piece by piece has room to grow that a stored file never uses.
+        bytes.shrink_to_fit();
         let len = bytes.len() as u64;
         Self {
             pieces: vec![Piece::Bytes(Arc::new(bytes))],
@@ -488,6 +490,9 @@ struct Persistent {
     overlay: Overlay,
     /// `chattr` bits by physical path; an entry keeps its slot (and charge) once made.
     attrs: HashMap<String, u32>,
+    /// Modes and owners given to files the box shipped, by physical path. Beside them and not in
+    /// the overlay, because a file there is one the attacker wrote ([`FakeFs::is_session_file`]).
+    metas: HashMap<String, Metadata>,
 }
 
 /// A user and the groups it is in.
@@ -523,7 +528,11 @@ impl Drop for Written {
         };
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         let p = &mut state.overlay;
-        if p.nodes.is_empty() && p.tombstones.is_empty() && state.attrs.is_empty() {
+        if p.nodes.is_empty()
+            && p.tombstones.is_empty()
+            && state.attrs.is_empty()
+            && state.metas.is_empty()
+        {
             return;
         }
         // Smallest first, so one large payload does not cost the notes and keys beside it.
@@ -548,6 +557,10 @@ impl Drop for Written {
         attrs.sort_unstable();
         attrs.truncate(KEPT_PATHS);
         state.attrs.extend(attrs);
+        let mut metas: Vec<(String, Metadata)> = state.metas.drain().collect();
+        metas.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        metas.truncate(KEPT_PATHS);
+        state.metas.extend(metas);
         LEFT.put(reader, state);
     }
 }
@@ -850,6 +863,19 @@ impl FakeFs {
         self
     }
 
+    /// This filesystem with the SSH host key pair whose public half is `public` (RFC 8709's blob),
+    /// the one the SSH port presents, or a made-up one where that is not known. The private half
+    /// is always made up. Call it before sharing.
+    pub fn with_host_key(mut self, public: Option<&[u8]>) -> Self {
+        let mut planted = (*self.planted).clone();
+        for (path, text, permissions) in crate::host_files::ssh_host_key(public) {
+            let node = Node::regular(Blob::from_bytes(text), MODE_REGULAR | permissions);
+            planted.insert(path.to_string(), node);
+        }
+        self.planted = Arc::new(planted);
+        self
+    }
+
     /// This filesystem with what `reader`'s last connection wrote and removed, as far as this
     /// one's budget has room, and leaving its own changes for the next. Call it once the budget is
     /// set and before sharing.
@@ -878,6 +904,11 @@ impl FakeFs {
                     p.attrs.insert(path, bits);
                 }
             }
+            for (path, meta) in left.metas {
+                if self.budget.charge_node().is_ok() {
+                    p.metas.insert(path, meta);
+                }
+            }
         }
         let _ = self.persistent.reader.set(reader);
         self
@@ -899,15 +930,16 @@ impl FakeFs {
         }
         let refused = |path: &str, bits: u32| {
             self.node_at(p, path).is_some_and(|node| {
-                let shift = if node.meta.uid == self.who.uid {
+                let meta = self.meta_of(p, path, node);
+                let shift = if meta.uid == self.who.uid {
                     6
-                } else if self.who.gids.contains(&node.meta.gid) {
+                } else if self.who.gids.contains(&meta.gid) {
                     3
                 } else {
                     0
                 };
                 let symlink = matches!(node.kind, NodeKind::Symlink { .. });
-                !symlink && (node.meta.mode >> shift) & bits != bits
+                !symlink && (meta.mode >> shift) & bits != bits
             })
         };
         physical
@@ -923,7 +955,10 @@ impl FakeFs {
             Some(0) | None => "/",
             Some(at) => physical.get(..at).unwrap_or("/"),
         };
-        let owner = |path: &str| self.node_at(p, path).map(|node| node.meta);
+        let owner = |path: &str| {
+            self.node_at(p, path)
+                .map(|node| self.meta_of(p, path, node))
+        };
         let sticky = matches!(
             (owner(parent), owner(physical)),
             (Some(dir), Some(file))
@@ -1606,6 +1641,59 @@ impl FakeFs {
             .or_else(|| self.generated.get(physical))
     }
 
+    /// The mode, owner and time of `node`, the live one at `physical`.
+    fn meta_of(&self, p: &Persistent, physical: &str, node: &Node) -> Metadata {
+        match p.metas.get(physical) {
+            // The shipped file's time still moves, for a log that is still written.
+            Some(meta) if !p.overlay.nodes.contains_key(physical) => Metadata {
+                mtime: node.meta.mtime,
+                ..*meta
+            },
+            _ => node.meta,
+        }
+    }
+
+    /// Give the node `path` names the mode and owner of `meta`. The caller has decided that the
+    /// account may. A shipped file's first change is charged like a node slot.
+    pub fn set_meta(&mut self, path: &str, follow: bool, meta: Metadata) -> Result<(), FsError> {
+        let mut guard = self.lock();
+        let p = &mut *guard;
+        let physical = self.resolve(p, path, follow)?;
+        let old = match self.node_at(p, &physical) {
+            Some(node) => self.meta_of(p, &physical, node),
+            None => return Err(FsError::NoSuchFile),
+        };
+        if self.snapshot.is_ro(&physical) {
+            return Err(FsError::ReadOnly);
+        }
+        if ["/proc/", "/sys/"]
+            .iter()
+            .any(|top| physical.starts_with(top))
+        {
+            return Err(FsError::AccessDenied);
+        }
+        if (old.mode, old.uid, old.gid) == (meta.mode, meta.uid, meta.gid) {
+            return Ok(());
+        }
+        if let Some(node) = p.overlay.nodes.get_mut(&physical) {
+            node.meta = Metadata {
+                mtime: node.meta.mtime,
+                ..meta
+            };
+            return Ok(());
+        }
+        if !p.metas.contains_key(&physical) {
+            let bytes = physical.len() as u64;
+            self.budget.charge_bytes(bytes)?;
+            if let Err(error) = self.budget.charge_node() {
+                self.budget.refund_bytes(bytes);
+                return Err(error.into());
+            }
+        }
+        p.metas.insert(physical, meta);
+        Ok(())
+    }
+
     /// Resolve a logical absolute path to a physical one, following symlinks component by
     /// component. A relative link target joins against the link's parent, an absolute one
     /// restarts at `/`. `follow_final` false leaves a symlink in the last position alone (what
@@ -1713,12 +1801,13 @@ impl FakeFs {
             NodeKind::Symlink { target } => (FileKind::Symlink, target.len() as u64),
             NodeKind::Device(_) => (FileKind::CharDevice, 0),
         };
+        let meta = self.meta_of(&p, &physical, node);
         Some(Stat {
             kind,
-            mode: node.meta.mode,
-            uid: node.meta.uid,
-            gid: node.meta.gid,
-            mtime: node.meta.mtime,
+            mode: meta.mode,
+            uid: meta.uid,
+            gid: meta.gid,
+            mtime: meta.mtime,
             size,
             read_only: self.snapshot.is_ro(&physical),
             no_exec: self.snapshot.is_noexec(&physical),
@@ -1727,8 +1816,9 @@ impl FakeFs {
     }
 
     /// Mark a file the attacker created this session executable (`chmod +x` / `chmod 777`).
-    /// Returns false when `path` is not such a file; the baked-in files keep their modes.
-    pub fn mark_executable(&mut self, path: &str) -> bool {
+    /// Returns false when `path` is not such a file.
+    #[cfg(test)]
+    fn mark_executable(&mut self, path: &str) -> bool {
         let mut guard = self.lock();
         let p = &mut *guard;
         let Ok(physical) = self.resolve(p, path, true) else {
@@ -1752,7 +1842,7 @@ impl FakeFs {
         let p = self.lock();
         self.lookup(&p, path).is_some_and(|(physical, node)| {
             matches!(node.kind, NodeKind::Regular(_))
-                && node.meta.mode & EXEC_BITS != 0
+                && self.meta_of(&p, &physical, node).mode & EXEC_BITS != 0
                 && !self.snapshot.is_noexec(&physical)
         })
     }
@@ -1918,8 +2008,8 @@ impl FakeFs {
     /// Write `blob` to `path` with `mode`. Fails the way a real write does, so a loader dropping
     /// into a directory this box denies, or onto a read-only mount, sees the refusal rather than
     /// a success it can never verify. A device target takes the write into its own semantics and
-    /// stores nothing. Overwriting a file keeps its execute bits: a payload saved over a
-    /// `chmod`ed name stays runnable, as it does when truncated in place.
+    /// stores nothing. Overwriting a file keeps its mode and owner: a payload saved over a
+    /// `chmod`ed name stays runnable, and a key file made private stays so.
     ///
     /// The name is checked first, then the connection budget is charged for the blob's
     /// materialized bytes (net of what the path already held) and, for a path with no overlay
@@ -1943,12 +2033,16 @@ impl FakeFs {
         let mut owner = None;
         match self
             .node_at(p, &physical)
-            .map(|node| (&node.kind, node.meta))
+            .map(|node| (&node.kind, self.meta_of(p, &physical, node)))
         {
             Some((NodeKind::Directory(_), _)) => return Err(FsError::IsADirectory),
             Some((NodeKind::Device(device), _)) => return device.write(),
             Some((NodeKind::Regular(_), existing)) => {
-                mode |= existing.mode & EXEC_BITS;
+                // Writing into a file leaves its mode; a sender that names one adds to it.
+                mode = match mode == MODE_FILE {
+                    true => existing.mode,
+                    false => mode | (existing.mode & EXEC_BITS),
+                };
                 owner = Some((existing.uid, existing.gid));
             }
             _ => {}
@@ -1976,7 +2070,7 @@ impl FakeFs {
         p.overlay.tombstones.remove(&physical);
         let mut node = self.stamped(Node::regular(blob, mode));
         // Writing into a file does not change whose it is.
-        if let Some(owner) = owner.filter(|_| self.who.uid != 0) {
+        if let Some(owner) = owner {
             (node.meta.uid, node.meta.gid) = owner;
         }
         p.overlay.nodes.insert(physical, node);
@@ -2028,6 +2122,8 @@ impl FakeFs {
                 *bits = 0;
             }
         }
+        p.metas
+            .retain(|key, _| *key != physical && !key.starts_with(&below));
         let removed = p.overlay.nodes.remove(&physical);
         if let Some(node) = &removed {
             self.budget.refund_bytes(node_owned_bytes(node));
